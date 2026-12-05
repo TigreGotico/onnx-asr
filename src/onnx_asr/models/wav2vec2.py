@@ -118,7 +118,11 @@ class Wav2Vec2CtcLogits(_AsrWithCtcDecoding):
         self._model = rt.InferenceSession(model_files["model"], **onnx_options)
 
         blank_token = str(self.config.get("blank_token", "<pad>"))
-        self._blank_idx = next((id for id, token in self._vocab.items() if token == blank_token), 0)
+        blank_idx = next((id for id, token in self._vocab.items() if token == blank_token), None)
+        if blank_idx is None:
+            msg = f"blank_token {blank_token!r} is not in tokens.txt"
+            raise ValueError(msg)
+        self._blank_idx = blank_idx
 
     @staticmethod
     def _get_model_files(quantization: str | None = None) -> dict[str, str]:

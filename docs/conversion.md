@@ -231,10 +231,8 @@ The model directory needs a `config.json`:
   blank.
 
 `tokens.txt` holds one `token id` pair per line, the same format as `vocab.txt`. A
-token that is a literal space is allowed. This holds only for versions whose shared
-vocabulary reader splits each line once from the right, a change that comes with
-`wav2vec2-ctc-logits`; an older reader fails on a space token. If `blank_token` is
-not in `tokens.txt`, the model does not load and raises a `ValueError`.
+token that is a literal space is allowed. If `blank_token` is not in `tokens.txt`,
+the model does not load and raises a `ValueError`.
 
 A batch of clips with different lengths is padded with zeros to the longest clip. The
 graph gets no mask, so the padded frames go into the model as audio.

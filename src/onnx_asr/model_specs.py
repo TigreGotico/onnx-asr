@@ -16,7 +16,7 @@ from onnx_asr.models.sensevoice import SenseVoice
 from onnx_asr.models.silero import SileroVad
 from onnx_asr.models.ten import TenVad
 from onnx_asr.models.tone import TOneCtc
-from onnx_asr.models.wav2vec2 import Wav2Vec2BertCtc, Wav2Vec2Ctc
+from onnx_asr.models.wav2vec2 import Wav2Vec2BertCtc, Wav2Vec2Ctc, Wav2Vec2CtcLogits
 from onnx_asr.models.wespeaker import WespeakerEmbeddings
 from onnx_asr.models.whisper import WhisperHf, WhisperOrt
 from onnx_asr.resolver import FilePattern, ModelSpec, OptionalFile, Resolver, ResolverOptions
@@ -68,6 +68,7 @@ AsrTypeNames = Literal[
     "wav2vec2-ctc",
     "whisper-ort",
     "whisper",
+    "wav2vec2-ctc-logits",
 ]
 """Supported ASR model types."""
 
@@ -94,6 +95,7 @@ AsrTypes: TypeAlias = (
     | NemoConformerRnnt
     | NemoConformerAED
     | SenseVoice
+    | Wav2Vec2CtcLogits
     | TOneCtc
     | Wav2Vec2BertCtc
     | Wav2Vec2Ctc
@@ -265,6 +267,7 @@ _ASR_MODELS: Mapping[str, ModelSpec[AsrTypes]] = {
         ),
     ),
     "sensevoice": ModelSpec(SenseVoice, _file_patterns({"model": "model"}, vocab="vocab.txt", config="config.json")),
+    "wav2vec2-ctc-logits": ModelSpec(Wav2Vec2CtcLogits, _file_patterns({"model": "**/model"}, vocab="**/tokens.txt")),
     "t-one-ctc": _T_ONE_CTC,
     "t-tech/t-one": _T_ONE_CTC,
     "w2v-bert-ctc": ModelSpec(Wav2Vec2BertCtc, _CTC_FILES),

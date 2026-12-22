@@ -5,10 +5,9 @@ from typing import Literal, get_args
 
 import numpy as np
 import numpy.typing as npt
-import onnxruntime as rt
 
 import onnx_asr.preprocessors
-from onnx_asr.onnx import OnnxSessionOptions, TensorRtOptions
+from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, create_onnx_session
 from onnx_asr.utils import SampleRates, is_float32_array, is_int64_array
 
 
@@ -28,16 +27,17 @@ class Resampler:
         for orig_freq in get_args(SampleRates):
             if orig_freq == sample_rate:
                 continue
-            self._preprocessors[orig_freq] = rt.InferenceSession(
+            self._preprocessors[orig_freq] = create_onnx_session(
                 files(onnx_asr.preprocessors)
                 .joinpath("data")
                 .joinpath(f"resample_{orig_freq // 1000}_{sample_rate // 1000}.onnx")
                 .read_bytes(),
-                **TensorRtOptions.add_profile(onnx_options, self._preprocessor_shapes),
+                onnx_options,
+                transform_shapes=self._preprocessor_shapes,
             )
 
     @staticmethod
-    def _get_excluded_providers() -> list[str]:
+    def _get_excluded_providers() -> list[Provider]:
         return TensorRtOptions.get_provider_names()
 
     def _preprocessor_shapes(self, waveform_len_ms: int, **kwargs: int) -> str:

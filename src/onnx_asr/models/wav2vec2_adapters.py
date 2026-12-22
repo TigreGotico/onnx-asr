@@ -18,10 +18,10 @@ from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
-import onnxruntime as rt
 
-from onnx_asr.asr import Preprocessor, TimestampedResult, _AsrWithCtcDecoding
-from onnx_asr.onnx import OnnxSessionOptions
+from onnx_asr.asr import TimestampedResult, _AsrWithCtcDecoding
+from onnx_asr.onnx import OnnxSessionOptions, create_onnx_session
+from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.utils import is_float32_array, is_int64_array
 
 BLANK_TOKEN = "<blk>"
@@ -74,9 +74,10 @@ class Wav2Vec2Adapters(_AsrWithCtcDecoding):
         model_files: dict[str, Path],
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
+        decoder_config: OnnxSessionOptions | None = None,
     ):
-        super().__init__(model_files, preprocessor_factory, onnx_options)
-        self._model = rt.InferenceSession(model_files["model"], **onnx_options)
+        super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
+        self._model = create_onnx_session(model_files["model"], onnx_options)
 
         audio_inputs = {"input_values", "input_lengths"}
         self._adapter_inputs = [i.name for i in self._model.get_inputs() if i.name not in audio_inputs]
@@ -96,11 +97,6 @@ class Wav2Vec2Adapters(_AsrWithCtcDecoding):
             self._default = self._load_pack(self._resolve_language(default_language))
         self._pack = self._default
 
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        suffix = "?" + quantization if quantization else ""
-        return {"model": f"model{suffix}.onnx", "adapters": "adapters/", "vocabs": "vocabs/"}
-
     @property
     def _preprocessor_name(self) -> str:
         return "identity"
@@ -113,6 +109,9 @@ class Wav2Vec2Adapters(_AsrWithCtcDecoding):
     def languages(self) -> list[str]:
         """Languages with an adapter pack, as ISO codes."""
         return sorted(self._adapter_files)
+
+    def _get_supported_languages(self) -> tuple[str, ...]:
+        return tuple(self.languages)
 
     def _resolve_language(self, language: str) -> str:
         """Map a language tag to an adapter pack name.
@@ -168,7 +167,7 @@ class Wav2Vec2Adapters(_AsrWithCtcDecoding):
         return self._active_pack().blank_idx
 
     def _encode(
-        self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64]
+        self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
         pack = self._active_pack()
         inputs: dict[str, npt.NDArray[np.float32] | npt.NDArray[np.int64]] = {

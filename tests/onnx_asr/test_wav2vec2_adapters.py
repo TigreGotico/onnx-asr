@@ -8,10 +8,8 @@ import json
 from pathlib import Path
 
 import numpy as np
-import onnx
 import onnxruntime as rt
 import pytest
-from onnx import TensorProto, helper
 
 import onnx_asr
 from onnx_asr.models.wav2vec2_adapters import (
@@ -20,6 +18,10 @@ from onnx_asr.models.wav2vec2_adapters import (
     MissingAdapterInputsError,
     Wav2Vec2Adapters,
 )
+
+pytest.importorskip("onnx")
+import onnx
+from onnx import TensorProto, helper
 
 HIDDEN = 4
 SUBSAMPLING = 4
@@ -111,7 +113,7 @@ def model(model_dir: Path) -> onnx_asr.adapters.TextResultsAsrAdapter:
     return onnx_asr.load_model("wav2vec2-adapters", model_dir)
 
 
-def _waveform(frames: int = 3) -> np.ndarray:
+def _waveform(frames: int = 400) -> np.ndarray:  # 100 ms, the shortest audio that is accepted
     return np.arange(frames * HIDDEN * SUBSAMPLING // SUBSAMPLING, dtype=np.float32).reshape(1, -1)
 
 

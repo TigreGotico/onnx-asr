@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 import onnxscript
 
 from preprocessors import gigaam, kaldi, nemo, resample, seamless, ten, whisper
@@ -68,7 +69,7 @@ def save_resampler_models(preprocessors_dir: Path, version: str) -> None:
 
 def save_fbanks(preprocessors_dir: Path) -> None:
     """Save Mel filterbanks for NumPy preprocessors."""
-    fbanks = {
+    fbanks: dict[str, npt.NDArray[Any]] = {
         "gigaam_v2": gigaam.melscale_fbanks_v2,
         "gigaam_v4": gigaam.melscale_fbanks_v4,
         "kaldi_vosk": kaldi.vosk_mel_banks,

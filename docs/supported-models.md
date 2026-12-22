@@ -137,6 +137,7 @@ a slash also work as `model_type`; full Hugging Face repository IDs do not.
 * `cohere-transcribe-2` for Cohere Transcribe 2 with Transformer decoder
 * `sensevoice` for SenseVoice with CTC decoder
 * `speech-llm` for an audio encoder, projector and causal LM, for example Qwen3-ASR (see [conversion](conversion.md#speech-llm-audio-encoder--projector--causal-lm))
+* `granite-nar` for Granite Speech NAR, a CTC encoder and a bidirectional editor (see [conversion](conversion.md#granite-speech-nar-ctc-encoder--bidirectional-editor))
 * `t-one-ctc` for T-Tech T-one with CTC decoder
 * `wav2vec2-ctc` for Hugging Face Wav2Vec2 with CTC decoder (see [conversion](conversion.md#hugging-face-wav2vec2-ctc))
 * `w2v-bert-ctc` for a HuggingFace w2v-BERT 2.0 graph that takes fbank `input_features` (see [conversion](conversion.md#huggingface-w2v-bert-20-ctc-pre-built-graphs))

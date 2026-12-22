@@ -8,6 +8,7 @@ from onnx_asr.models.cohere import CohereTranscribe
 from onnx_asr.models.firered import FireRedVad
 from onnx_asr.models.gigaam import GigaamMultilingualV2Rnnt, GigaamV2Ctc, GigaamV2Rnnt, GigaamV4Ctc, GigaamV4E2eCtc
 from onnx_asr.models.gigaam_vad import GigaamVad
+from onnx_asr.models.granite_nar import GraniteNar
 from onnx_asr.models.kaldi import KaldiTransducer
 from onnx_asr.models.marblenet import MarbleNetVad
 from onnx_asr.models.nemo import NemoConformerAED, NemoConformerCtc, NemoConformerRnnt, NemoConformerTdt
@@ -70,6 +71,7 @@ AsrTypeNames = Literal[
     "whisper-ort",
     "whisper",
     "speech-llm",
+    "granite-nar",
 ]
 """Supported ASR model types."""
 
@@ -97,6 +99,7 @@ AsrTypes: TypeAlias = (
     | NemoConformerAED
     | SenseVoice
     | SpeechLlm
+    | GraniteNar
     | TOneCtc
     | Wav2Vec2BertCtc
     | Wav2Vec2Ctc
@@ -273,6 +276,9 @@ _ASR_MODELS: Mapping[str, ModelSpec[AsrTypes]] = {
         _file_patterns(
             {"encoder": "**/encoder", "embed_tokens": "**/embed_tokens", "decoder": "**/decoder"}, vocab="vocab.json"
         ),
+    ),
+    "granite-nar": ModelSpec(
+        GraniteNar, _file_patterns({"encoder": "**/encoder", "editor": "**/editor"}, vocab="vocab.json")
     ),
     "t-one-ctc": _T_ONE_CTC,
     "t-tech/t-one": _T_ONE_CTC,

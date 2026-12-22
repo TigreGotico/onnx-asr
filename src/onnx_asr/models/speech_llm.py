@@ -25,11 +25,11 @@ from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
-import onnxruntime as rt
 
-from onnx_asr.asr import BaseAsr, Preprocessor, TimestampedResult
-from onnx_asr.models.whisper import bytes_to_unicode
-from onnx_asr.onnx import OnnxSessionOptions
+from onnx_asr.asr import BaseAsr, TimestampedResult
+from onnx_asr.models.whisper import _create_byte_decoder
+from onnx_asr.onnx import OnnxSessionOptions, create_onnx_session
+from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.utils import is_float32_array
 
 NEG_INF = np.float32(-3.4028235e38)
@@ -52,18 +52,19 @@ class SpeechLlm(BaseAsr):
         model_files: dict[str, Path],
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
+        decoder_config: OnnxSessionOptions | None = None,
     ):
-        super().__init__(model_files, preprocessor_factory, onnx_options)
+        super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
         config = typing.cast(dict[str, typing.Any], self.config)
 
-        self._encoder = rt.InferenceSession(model_files["encoder"], **onnx_options)
-        self._embed_tokens = rt.InferenceSession(model_files["embed_tokens"], **onnx_options)
-        self._decoder = rt.InferenceSession(model_files["decoder"], **onnx_options)
+        self._encoder = create_onnx_session(model_files["encoder"], onnx_options)
+        self._embed_tokens = create_onnx_session(model_files["embed_tokens"], onnx_options)
+        self._decoder = create_onnx_session(model_files["decoder"], onnx_options)
 
         with model_files["vocab"].open("rt", encoding="utf-8") as f:
             tokens: dict[str, int] = json.load(f)
         self._vocab = {id: token for token, id in tokens.items()}
-        self._byte_decoder = {v: k for k, v in bytes_to_unicode().items()}
+        self._byte_decoder = _create_byte_decoder()
         self._tokenizer_type = config.get("tokenizer_type", "byte-level")
 
         self._prefix_ids = config["prompt_prefix_ids"]
@@ -87,16 +88,6 @@ class SpeechLlm(BaseAsr):
         past_shape = next(x.shape for x in self._decoder.get_inputs() if x.name.startswith("past_key_values."))
         self._num_kv_heads = past_shape[1]
         self._head_dim = past_shape[3]
-
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        suffix = "?" + quantization if quantization else ""
-        return {
-            "encoder": f"**/encoder{suffix}.onnx",
-            "embed_tokens": f"**/embed_tokens{suffix}.onnx",
-            "decoder": f"**/decoder{suffix}.onnx",
-            "vocab": "vocab.json",
-        }
 
     @property
     def _preprocessor_name(self) -> str:
@@ -242,6 +233,7 @@ class SpeechLlm(BaseAsr):
         self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> Iterator[TimestampedResult]:
         """Recognize waveforms batch (processed one waveform at a time)."""
+        self._check_audio_duration(waveforms_len)
         language = typing.cast(str | None, kwargs.get("language"))
 
         if self._normalize_waveform:

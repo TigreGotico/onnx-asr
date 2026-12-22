@@ -37,6 +37,12 @@ def normalize(x: FLOAT["batch_size", "M", "T"], lens: INT64["batch_size"]):
 
 
 @script()
+def zero_padding(x: FLOAT["batch_size", "M", "T"], lens: INT64["batch_size"]):
+    mask = op.Range(0, op.Squeeze(op.Shape(x, start=2, end=3)), 1) < op.Unsqueeze(lens, axes=[1, 2])
+    return op.Where(mask, x, 0.0)
+
+
+@script()
 def nemo_preprocessor(
     waveforms: FLOAT["batch_size", "N"],
     waveforms_lens: INT64["batch_size"],
@@ -95,7 +101,7 @@ def nemo_preprocessor_raw(
     log_mel_spectrogram = op.Log(mel_spectrogram + log_zero_guard_value)
 
     features_lens = waveforms_lens / hop_length
-    return op.Transpose(log_mel_spectrogram, perm=[0, 2, 1]), features_lens
+    return zero_padding(op.Transpose(log_mel_spectrogram, perm=[0, 2, 1]), features_lens), features_lens
 
 
 @script(doc_string="LogMelSpectrogram feature extractor for Nemo models (normalize: NA)", default_opset=op)
@@ -188,7 +194,7 @@ def nemo_preprocessor_conv_raw(
     log_mel_spectrogram = op.Log(mel_spectrogram + log_zero_guard_value)
 
     features_lens = waveforms_lens / hop_length
-    return op.Transpose(log_mel_spectrogram, perm=[0, 2, 1]), features_lens
+    return zero_padding(op.Transpose(log_mel_spectrogram, perm=[0, 2, 1]), features_lens), features_lens
 
 
 @script(

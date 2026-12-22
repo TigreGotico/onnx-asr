@@ -4,6 +4,7 @@ import torch
 import torchaudio
 from nemo.collections.asr.modules import AudioToMelSpectrogramPreprocessor
 
+from onnx_asr.models.nemo import NemoConformerRnnt
 from onnx_asr.preprocessors.numpy_preprocessor import NemoPreprocessorNumpy
 from onnx_asr.preprocessors.preprocessor import ConcurrentPreprocessor, OnnxPreprocessor
 from onnx_asr.utils import pad_list
@@ -102,3 +103,39 @@ def test_nemo_melscale_fbanks(preprocessor_origin, n_mels):
     melscale_fbanks = nemo.melscale_fbanks80 if n_mels == 80 else nemo.melscale_fbanks128
 
     np.testing.assert_allclose(melscale_fbanks, expected, atol=5e-7)
+
+
+@pytest.mark.parametrize("kind", ["numpy", "onnx_func", "onnx_model", "onnx_func_conv", "onnx_model_conv"])
+def test_nemo_raw_preprocessor(kind, waveforms):
+    """The raw front end equals NeMo with `normalize: NA`, padded frames included."""
+    preprocessor = {
+        "numpy": lambda: NemoPreprocessorNumpy("nemo128_raw"),
+        "onnx_func": lambda: nemo.NemoPreprocessor128Raw,
+        "onnx_model": lambda: OnnxPreprocessor("nemo128_raw", {}),
+        "onnx_func_conv": lambda: nemo.NemoPreprocessor128RawConv,
+        "onnx_model_conv": lambda: OnnxPreprocessor("nemo128_raw_conv", {}),
+    }[kind]()
+    reference = AudioToMelSpectrogramPreprocessor(
+        window_size=nemo.win_length / nemo.sample_rate,
+        window_stride=nemo.hop_length / nemo.sample_rate,
+        features=128,
+        n_fft=nemo.n_fft,
+        pad_to=0,
+        normalize="NA",
+    ).eval()
+
+    waveforms, lens = pad_list(waveforms)
+    expected, expected_lens = reference(input_signal=torch.from_numpy(waveforms), length=torch.from_numpy(lens))
+    actual, actual_lens = preprocessor(waveforms, lens)
+
+    assert actual.dtype == np.float32
+    np.testing.assert_equal(actual_lens, expected_lens.numpy())
+    np.testing.assert_allclose(actual, expected.numpy(), atol=5e-4, rtol=1e-4)
+
+
+@pytest.mark.parametrize(("config", "expected"), [({}, "nemo128"), ({"normalize": False}, "nemo128_raw")])
+def test_nemo_preprocessor_selection(config, expected):
+    model = object.__new__(NemoConformerRnnt)
+    model.config = {"features_size": 128, **config}
+
+    assert model._preprocessor_name == expected

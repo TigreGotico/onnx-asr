@@ -187,8 +187,9 @@ preemphasis 0.97, and applies no normalization at all. Running such a model thro
 the normalizing preprocessor gives a transcript that is wrong but still looks like
 text, so it is worth checking the source feature extractor rather than assuming.
 
-Add `"normalize": false` to `config.json`. onnx-asr then selects the `nemo<size>_raw`
-preprocessor, which is the same log-mel front end with the normalization step removed:
+Add `"normalize": false` to `config.json`. onnx-asr then selects the `nemo128_raw`
+preprocessor, which is the same log-mel front end with the normalization step removed.
+Only 128 mel bins are supported:
 
 ```json
 {

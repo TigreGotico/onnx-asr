@@ -60,6 +60,7 @@ class AsrConfig(TypedDict, total=False):
     decoder_kv_size: int
     language_slots: dict[str, int]
     default_language: str
+    language_aliases: dict[str, str]
     textnorm: dict[str, int]
     median_filter_width: int
     alignment_heads: list[list[int]]

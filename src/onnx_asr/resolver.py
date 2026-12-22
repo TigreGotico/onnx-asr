@@ -183,7 +183,8 @@ class Resolver(Generic[T]):
                 if local_files_only:
                     continue
                 pattern = pattern.pattern
-            files.append(pattern)
+            # a pattern that ends with "/" names a directory of model assets
+            files.append(f"{pattern}**" if pattern.endswith("/") else pattern)
         files += [
             str(file_path.with_suffix(suffix))
             for file in files
@@ -227,6 +228,10 @@ class Resolver(Generic[T]):
 
     @staticmethod
     def _find_file(path: Path, filename: str) -> Path:
+        if filename.endswith("/"):
+            if (path / filename).is_dir():
+                return path / filename
+            raise ModelFileNotFoundError(filename, path)
         files = [file for file in path.glob(filename) if file.is_file()]
         if not files and Path(filename).suffix == ".onnx":
             files = [file for file in path.glob(str(Path(filename).with_suffix(".ort"))) if file.is_file()]

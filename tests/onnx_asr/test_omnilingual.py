@@ -10,14 +10,16 @@ import json
 from pathlib import Path
 
 import numpy as np
-import onnx
 import pytest
-from onnx import TensorProto, helper
 
 import onnx_asr
 from onnx_asr.models.omnilingual import OmnilingualCtc
 
-SUBSAMPLING = 4
+pytest.importorskip("onnx")
+import onnx
+from onnx import TensorProto, helper
+
+SUBSAMPLING = 1600  # one frame is 100 ms, the shortest audio that is accepted
 # Index 0 is the blank, index 2 is a real space, exactly as the released vocabulary.
 VOCAB = ["<s>", "a", " ", "b"]
 BLANK, A, SPACE, B = range(4)
@@ -26,9 +28,14 @@ BLANK, A, SPACE, B = range(4)
 def _make_graph(path: Path) -> None:
     nodes = [
         helper.make_node(
-            "Constant", [], ["shape"], value=helper.make_tensor("v", TensorProto.INT64, [3], [0, -1, len(VOCAB)])
+            "Constant", [], ["shape"], value=helper.make_tensor("v", TensorProto.INT64, [3], [0, -1, SUBSAMPLING])
         ),
-        helper.make_node("Reshape", ["x", "shape"], ["logits"]),
+        helper.make_node("Reshape", ["x", "shape"], ["frames"]),
+        *(
+            helper.make_node("Constant", [], [name], value=helper.make_tensor(name, TensorProto.INT64, [1], [value]))
+            for name, value in (("start", 0), ("end", len(VOCAB)), ("axis", 2))
+        ),
+        helper.make_node("Slice", ["frames", "start", "end", "axis"], ["logits"]),
     ]
     graph = helper.make_graph(
         nodes,
@@ -44,7 +51,7 @@ def _make_graph(path: Path) -> None:
 
 def _waveform(*token_ids: int) -> np.ndarray:
     """One frame per token id, with that id winning the argmax of the frame."""
-    frames = np.zeros((len(token_ids), len(VOCAB)), dtype=np.float32)
+    frames = np.zeros((len(token_ids), SUBSAMPLING), dtype=np.float32)
     frames[np.arange(len(token_ids)), list(token_ids)] = 10.0
     return frames.reshape(1, -1)
 
@@ -120,7 +127,7 @@ def test_timestamps_follow_the_subsampling_factor(
     model: onnx_asr.adapters.TextResultsAsrAdapter,
 ) -> None:
     result = model.with_timestamps().recognize(_waveform(A, BLANK, B), sample_rate=16_000)
-    assert result.timestamps == [0.0, pytest.approx(0.08)]
+    assert result.timestamps == [0.0, pytest.approx(32.0)]
 
 
 def test_logprobs_are_normalised(model: onnx_asr.adapters.TextResultsAsrAdapter) -> None:

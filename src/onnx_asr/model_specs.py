@@ -305,8 +305,8 @@ _ASR_MODELS: Mapping[str, ModelSpec[AsrTypes]] = {
     ),
     "omnilingual-ctc": ModelSpec(OmnilingualCtc, _file_patterns({"model": "model"}, tokens="tokens.txt")),
     "moonshine": _MOONSHINE,
-    "moonshine-tiny": replace(_MOONSHINE, repo_id="onnx-community/moonshine-tiny-ONNX"),
-    "moonshine-base": replace(_MOONSHINE, repo_id="onnx-community/moonshine-base-ONNX"),
+    "moonshine-tiny": replace(_MOONSHINE, repo_id="OpenVoiceOS-Model-Exports/moonshine-tiny-onnx"),
+    "moonshine-base": replace(_MOONSHINE, repo_id="OpenVoiceOS-Model-Exports/moonshine-base-onnx"),
     "paraformer": ModelSpec(Paraformer, _file_patterns({"model": "model"}, vocab="vocab.txt", config="config.json")),
     "speech-llm": ModelSpec(
         SpeechLlm,

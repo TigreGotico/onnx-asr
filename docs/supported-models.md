@@ -139,8 +139,8 @@ a slash also work as `model_type`; full Hugging Face repository IDs do not.
 * `speech-llm` for an audio encoder, projector and causal LM, for example Qwen3-ASR (see [conversion](conversion.md#speech-llm-audio-encoder--projector--causal-lm))
 * `granite-nar` for Granite Speech NAR, a CTC encoder and a bidirectional editor (see [conversion](conversion.md#granite-speech-nar-ctc-encoder--bidirectional-editor))
 * `paraformer` for FunASR Paraformer, non-autoregressive SAN-M with a CIF predictor (see [conversion](conversion.md#funasr-paraformer))
-`onnx-community/moonshine-tiny-ONNX` and `onnx-community/moonshine-base-ONNX` are also available as `moonshine-tiny` and
-`moonshine-base` (English only).
+`moonshine-tiny` and `moonshine-base` (English only) load the exports at `OpenVoiceOS-Model-Exports/moonshine-tiny-onnx` and
+`OpenVoiceOS-Model-Exports/moonshine-base-onnx`.
 * `moonshine` for Useful Sensors Moonshine, English only, exported with Hugging Face optimum (see [conversion](conversion.md#useful-sensors-moonshine))
 * `omnilingual-ctc` for Meta Omnilingual ASR CTC, one shared vocabulary for 1600+ languages (see [conversion](conversion.md#meta-omnilingual-asr-ctc))
 * `wav2vec2-adapters` for a shared Wav2Vec2 base with per-language adapter packs, such as Meta MMS; pass `language` to `recognize` (see [conversion](conversion.md#huggingface-wav2vec2-with-per-language-adapters))

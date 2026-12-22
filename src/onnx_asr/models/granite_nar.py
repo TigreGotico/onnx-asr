@@ -27,12 +27,12 @@ from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
-import onnxruntime as rt
 
-from onnx_asr.asr import BaseAsr, Preprocessor, TimestampedResult
+from onnx_asr.asr import BaseAsr, TimestampedResult
 from onnx_asr.models.speech_llm import SPECIAL_TOKEN_PATTERN
-from onnx_asr.models.whisper import bytes_to_unicode
-from onnx_asr.onnx import OnnxSessionOptions
+from onnx_asr.models.whisper import _create_byte_decoder
+from onnx_asr.onnx import OnnxSessionOptions, create_onnx_session
+from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.utils import is_float32_array
 
 
@@ -62,29 +62,21 @@ class GraniteNar(BaseAsr):
         model_files: dict[str, Path],
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
+        decoder_config: OnnxSessionOptions | None = None,
     ):
-        super().__init__(model_files, preprocessor_factory, onnx_options)
+        super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
         config = typing.cast(dict[str, typing.Any], self.config)
 
-        self._encoder = rt.InferenceSession(model_files["encoder"], **onnx_options)
-        self._editor = rt.InferenceSession(model_files["editor"], **onnx_options)
+        self._encoder = create_onnx_session(model_files["encoder"], onnx_options)
+        self._editor = create_onnx_session(model_files["editor"], onnx_options)
 
         with model_files["vocab"].open("rt", encoding="utf-8") as f:
             tokens: dict[str, int] = json.load(f)
         self._vocab = {id: token for token, id in tokens.items()}
-        self._byte_decoder = {v: k for k, v in bytes_to_unicode().items()}
+        self._byte_decoder = _create_byte_decoder()
 
         self._blank_token_id = config["blank_token_id"]
         self._min_edit_sequence_length = config.get("min_edit_sequence_length", 8)
-
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        suffix = "?" + quantization if quantization else ""
-        return {
-            "encoder": f"**/encoder{suffix}.onnx",
-            "editor": f"**/editor{suffix}.onnx",
-            "vocab": "vocab.json",
-        }
 
     @property
     def _preprocessor_name(self) -> str:
@@ -113,6 +105,7 @@ class GraniteNar(BaseAsr):
         self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> Iterator[TimestampedResult]:
         """Recognize waveforms batch (processed one waveform at a time)."""
+        self._check_audio_duration(waveforms_len)
         features, _ = self._preprocessor(waveforms, waveforms_len)
 
         for i, waveform_len in enumerate(waveforms_len):

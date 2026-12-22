@@ -15,10 +15,10 @@ from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
-import onnxruntime as rt
 
-from onnx_asr.asr import Preprocessor, TimestampedResult, _AsrWithCtcDecoding
-from onnx_asr.onnx import OnnxSessionOptions
+from onnx_asr.asr import TimestampedResult, _AsrWithCtcDecoding
+from onnx_asr.onnx import OnnxSessionOptions, create_onnx_session
+from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.utils import is_float32_array, is_int64_array
 
 BLANK_IDX = 0
@@ -36,12 +36,13 @@ class OmnilingualCtc(_AsrWithCtcDecoding):
         model_files: dict[str, Path],
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
+        decoder_config: OnnxSessionOptions | None = None,
     ):
-        super().__init__(model_files, preprocessor_factory, onnx_options)
+        super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
         self._vocab = self._read_tokens(model_files["tokens"])
         self._vocab_size = len(self._vocab)
         self._blank_idx = BLANK_IDX
-        self._model = rt.InferenceSession(model_files["model"], **onnx_options)
+        self._model = create_onnx_session(model_files["model"], onnx_options)
 
     @staticmethod
     def _read_tokens(path: Path) -> dict[int, str]:
@@ -56,11 +57,6 @@ class OmnilingualCtc(_AsrWithCtcDecoding):
                 vocab[int(index)] = token
         return vocab
 
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        suffix = "?" + quantization if quantization else ""
-        return {"model": f"model{suffix}.onnx", "tokens": "tokens.txt"}
-
     @property
     def _preprocessor_name(self) -> str:
         return "identity"
@@ -74,6 +70,9 @@ class OmnilingualCtc(_AsrWithCtcDecoding):
         ids: Iterable[int],
         indices: Iterable[int] | None,
         logprobs: Iterable[float] | None,
+        end_indices: Iterable[int] | None,
+        *,
+        metadata: dict[str, str] | None = None,
     ) -> TimestampedResult:
         """Join the tokens as they are.
 
@@ -84,15 +83,22 @@ class OmnilingualCtc(_AsrWithCtcDecoding):
         timestamps = (
             None if indices is None else (self.window_step * self._subsampling_factor * np.asarray(indices)).tolist()
         )
+        end_timestamps = (
+            None
+            if end_indices is None
+            else (self.window_step * self._subsampling_factor * np.asarray(end_indices)).tolist()
+        )
         return TimestampedResult(
             "".join(tokens).strip(),
             timestamps,
             tokens,
             None if logprobs is None else np.asarray(logprobs).tolist(),
+            end_timestamps,
+            metadata,
         )
 
     def _encode(
-        self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64]
+        self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
         (logits,) = self._model.run(["logits"], {"x": waveforms})
         assert is_float32_array(logits)

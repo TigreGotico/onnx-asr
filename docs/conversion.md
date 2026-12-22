@@ -1,114 +1,210 @@
-# Convert Model to ONNX
+# Convert a Model to ONNX
 
-Save the model according to the instructions below and add config.json:
+Follow the instructions for your model below. If the exporter does not create
+`config.json`, add it to the output directory. The following example is for
+Parakeet TDT 0.6B v3.
 
 ```json
 {
-    "model_type": "nemo-conformer-rnnt", // See "Supported model types"
-    "features_size": 80, // Size of preprocessor features for Whisper or Nemo models, supported 80 and 128
-    "subsampling_factor": 8, // Subsampling factor - 4 for conformer models and 8 for fastconformer and parakeet models
-    "max_tokens_per_step": 10 // Max tokens per step for RNN-T decoder
+    "model_type": "nemo-conformer-tdt",
+    "max_audio_samples": 6399999,
+    "features_size": 128,
+    "subsampling_factor": 8,
+    "max_tokens_per_step": 10,
+    "encoder_hidden_size": 1024,
+    "decoder_hidden_size": 640,
+    "decoder_layers": 2
 }
 ```
 
-Then you can upload the model into Hugging Face and use `load_model` to download it.
+Choose `model_type` from the
+[supported model types](supported-models.md#supported-model-types). Set `features_size` and
+`subsampling_factor` to match the exported encoder. NeMo preprocessors support
+64, 80, or 128 mel features. Common subsampling factors are 2, 4, and 8.
+`max_tokens_per_step` limits tokens emitted at one encoder position during greedy
+RNN-T/TDT decoding.
 
-## Nvidia NeMo Conformer/FastConformer/Parakeet
+`max_audio_samples` is the maximum input length in samples at the model sample rate.
+The NeMo and GigaAM ASR wrappers calculate it from the encoder and preprocessor.
 
-Install **NeMo Toolkit**:
+For automatic [TensorRT decoder profiles](inference-configuration.md#shape-profiles),
+the GigaAM RNN-T and NeMo RNN-T/TDT wrappers save `encoder_hidden_size`,
+`decoder_hidden_size` and `decoder_layers` in `config.json`. Older exports still
+work without these fields. Canary uses `decoder_hidden_size`, `decoder_layers`
+and `max_sequence_length`. Cohere also saves `decoder_kv_size` for its attention cache.
+
+If the exporter saves weights in separate `.onnx.data` files, keep each file in
+the same directory as its corresponding `.onnx` file.
+
+You can upload the exported model to the Hugging Face Hub and download it with `load_model`.
+
+Optionally, simplify and optimize the exported ONNX graphs with [OnnxSlim](https://github.com/inisis/OnnxSlim). Check recognition results after optimization.
+
+## INT8 and mixed FP16
+
+For NeMo Conformer, Canary, Cohere Transcribe 2, GigaAM v4, GigaAM Multilingual v2 and SenseVoice, run either
+command from the repository root. For [Whisper ORT](#openai-whisper-with-onnxruntime-export),
+only FP16 uses this converter. Replace
+`model-dir` with the directory containing the FP32 graphs and `config.json`.
 
 ```sh
-pip install nemo_toolkit['asr']
+python -m wrappers.convert model-dir int8
+python -m wrappers.convert model-dir fp16
 ```
 
-Download model and export to ONNX format:
+The converter saves `.int8.onnx` or `.fp16.onnx` files alongside the originals.
+Keep all graphs from the same variant together.
+
+## NVIDIA NeMo Conformer/FastConformer/Parakeet
+
+From the repository root, install the export dependencies:
+
+```sh
+pip install -e ".[cpu]" "nemo_toolkit[asr]" onnx onnxscript
+```
+
+Pass a Hugging Face model ID or the path to a local `.nemo` checkpoint:
 
 ```py
-import nemo.collections.asr as nemo_asr
-from pathlib import Path
+from wrappers.nemo import NemoASR
 
-model = nemo_asr.models.ASRModel.from_pretrained("nvidia/stt_ru_fastconformer_hybrid_large_pc")
-
-# To export Hybrid models with CTC decoder
-# model.set_export_config({"decoder_type": "ctc"})
-
-onnx_dir = Path("nemo-onnx")
-onnx_dir.mkdir(exist_ok=True)
-model.export(str(Path(onnx_dir, "model.onnx")))
-
-with Path(onnx_dir, "vocab.txt").open("wt") as f:
-    for i, token in enumerate([*model.tokenizer.vocab, "<blk>"]):
-        f.write(f"{token} {i}\n")
+NemoASR("nvidia/parakeet-tdt-0.6b-v3").export("nemo-onnx")
 ```
 
-## GigaChat GigaAM v2/v3
+The wrapper writes the FP32 graphs, `config.json` and `vocab.txt`.
+For hybrid checkpoints such as `nvidia/stt_ru_fastconformer_hybrid_large_pc`,
+it exports both CTC and RNN-T. Pass `decoder_type="ctc"` or `decoder_type="rnnt"`
+to `NemoASR` to export one head. Use a separate directory for each export.
 
-Install **GigaAM**:
+## NVIDIA NeMo Canary
+
+From the [onnx-asr](https://github.com/istupakov/onnx-asr) repository root, install the dependencies:
+
+```sh
+pip install -e ".[cpu]" "nemo_toolkit[asr]" onnx onnxscript
+```
+
+Export the model:
+
+```py
+from wrappers.nemo import NemoASR
+
+NemoASR("nvidia/canary-1b-v2").export("canary-onnx")
+```
+
+For Flash models, replace `nvidia/canary-1b-v2` with `nvidia/canary-1b-flash` or
+`nvidia/canary-180m-flash`.
+
+The wrapper exports `encoder-model.onnx` and `decoder-model.onnx` in FP32 and saves
+`vocab.txt` and `config.json` with `model_type` set to `nemo-conformer-aed`.
+
+## GigaChat GigaAM v2/v3/v4 and Multilingual v1/v2
+
+For v2, v3, and Multilingual v1, use the [official GigaAM ONNX exporter](https://github.com/salute-developers/GigaAM#onnx-export-and-inference).
+
+For v4 and Multilingual v2, use the `GigaamASR` wrapper as shown below.
+
+From the [onnx-asr](https://github.com/istupakov/onnx-asr) repository root, install the dependencies:
 
 ```sh
 git clone https://github.com/salute-developers/GigaAM.git
-pip install ./GigaAM --extra-index-url https://download.pytorch.org/whl/cpu
+pip install "torch>=2.6" "torchaudio>=2.6" --index-url https://download.pytorch.org/whl/cpu
+pip install ./GigaAM -e ".[cpu]" onnx onnxscript "onnx-ir>=1.2.0"
 ```
 
-Download model and export to ONNX format:
+Export the model:
 
 ```py
-import gigaam
-from pathlib import Path
+from wrappers.gigaam import GigaamASR
 
-onnx_dir = "gigaam-onnx"
-model_type = "rnnt"  # or "ctc"
-
-model = gigaam.load_model(
-    model_type,
-    fp16_encoder=False,  # only fp32 tensors
-    use_flash=False,  # disable flash attention
-)
-model.to_onnx(dir_path=onnx_dir)
-
-with Path(onnx_dir, "v2_vocab.txt").open("wt") as f:
-    for i, token in enumerate(["\u2581", *(chr(ord("а") + i) for i in range(32)), "<blk>"]):
-        f.write(f"{token} {i}\n")
+GigaamASR("v4_ctc").export("gigaam-onnx")
 ```
+
+For other checkpoints, replace `v4_ctc` with `v4_rnnt` or `multilingual_v2_rnnt`.
+Use a separate output directory for each checkpoint.
+
+The wrapper exports both raw and E2E heads in FP32 and saves the vocabularies and `config.json`.
+
+## Cohere Transcribe 2.0 Nano
+
+From the repository root, install the export dependencies.
+
+```sh
+pip install -e ".[cpu,hub]" torch "transformers>=5.27.1" onnx onnxscript
+```
+
+Pass the Hugging Face model ID or a local checkpoint directory.
+
+```py
+from wrappers.cohere import CohereASR
+
+CohereASR("CohereLabs/cohere-transcribe-2.0-nano").export("cohere-transcribe-2.0-nano-onnx")
+```
+
+The wrapper saves `encoder-model.onnx` and `decoder-model.onnx` in FP32.
+Keep `config.json`, `vocab.txt` and `alignment.json` in the same directory for all
+variants. The encoder provides both outputs needed for word timestamps.
+
+Use the [precision converter](#int8-and-mixed-fp16) for INT8 on CPU or mixed
+FP16 on CUDA and TensorRT.
+
+## SenseVoiceSmall
+
+From the repository root, install the export dependencies.
+
+```sh
+pip install -e ".[cpu]" funasr torch torchaudio onnx onnxscript
+```
+
+Pass a Hugging Face model ID or a local checkpoint directory.
+
+```py
+from wrappers.sensevoice import SenseVoiceASR
+
+SenseVoiceASR("FunAudioLLM/SenseVoiceSmall").export("sensevoice-onnx")
+```
+
+The wrapper saves `model.onnx` (FP32), `config.json` and `vocab.txt`.
 
 ## OpenAI Whisper (with `onnxruntime` export)
 
-Read the onnxruntime [instruction](https://github.com/microsoft/onnxruntime/blob/main/onnxruntime/python/tools/transformers/models/whisper/README.md) to convert Whisper to ONNX.
-
-Download model and export with *Beam Search* and *Forced Decoder Input Ids*:
+Export FP32 or INT8 from a local Whisper checkpoint using `transformers==4.46.3`.
+For FP16, convert the FP32 export.
 
 ```sh
-python3 -m onnxruntime.transformers.models.whisper.convert_to_onnx -m openai/whisper-base --output ./whisper-onnx --use_forced_decoder_ids --optimize_onnx --precision fp32
-```
-
-Save the tokenizer config:
-
-```py
-from transformers import WhisperTokenizer
-
-processor = WhisperTokenizer.from_pretrained("openai/whisper-base")
-processor.save_pretrained("whisper-onnx")
+hf download openai/whisper-base --local-dir ./whisper-base --include '*.json' merges.txt model.safetensors
+python -m wrappers.whisper_onnx ./whisper-base ./whisper-onnx
+python -m wrappers.whisper_onnx ./whisper-base ./whisper-onnx --int8
+python -m wrappers.convert ./whisper-onnx fp16
 ```
 
 ## OpenAI Whisper (with `optimum` export)
 
-Export model to ONNX with Hugging Face `optimum-cli`:
+Use [Convert to ONNX](https://huggingface.co/spaces/onnx-community/convert-to-onnx)
+to export Whisper, Lite Whisper, or CrisperWhisper for use with onnx-asr.
+For manual exports, you may need to adjust `config.json` and `generation_config.json`.
+
+Export the model with the Hugging Face Optimum CLI:
 
 ```sh
 optimum-cli export onnx --model openai/whisper-base ./whisper-onnx
 ```
 
-## HuggingFace Wav2Vec2 CTC
+## Hugging Face Wav2Vec2 CTC
 
-Install **transformers** and **torch**:
+> [!NOTE]
+> These conversion instructions were contributed by [JarbasAI](https://github.com/JarbasAl).
+> The project maintainer has not personally tested this conversion procedure.
+
+Install **Transformers** and **PyTorch**:
 
 ```sh
 pip install transformers torch
 ```
 
-Export the model with feature normalization (`do_normalize`) baked into the graph, so
-the model uses the plain `"identity"` preprocessor (raw waveform in, no separate
-feature-extractor asset needed):
+Include feature normalization (`do_normalize`) in the exported graph. This lets
+the model use the `"identity"` preprocessor and accept raw waveforms without a
+separate feature extractor.
 
 ```py
 import json
@@ -173,8 +269,100 @@ with (onnx_dir / "config.json").open("wt") as f:
 The pad token becomes `<blk>` (CTC blank, auto-detected by the vocab loader) and the
 word-delimiter token (`|`) becomes `▁`, which onnx-asr converts to a literal space
 when decoding. `subsampling_factor` is the product of the feature-encoder conv strides
-(320 for the standard wav2vec2/XLS-R conv stack) and is only used to scale token
-timestamps.
+(320 for the standard wav2vec2/XLS-R conv stack). It is used to estimate valid output
+lengths and scale token timestamps.
+
+## HuggingFace w2v-BERT 2.0 CTC (pre-built graphs)
+
+A `Wav2Vec2BertForCTC` fine-tune exported from PyTorch takes raw audio only if the
+feature extraction was traced into the graph. A graph exported the other way, with
+`input_features` of 160 values per step and an `attention_mask`, keeps the
+`SeamlessM4TFeatureExtractor` outside. onnx-asr runs such a graph as `w2v-bert-ctc`
+and computes the features itself with the `seamless` preprocessor, which reproduces
+the HuggingFace extractor: 80 Kaldi-style log mel bins per 10 ms, per-bin
+normalisation over the utterance with the sample variance, pairs of frames stacked.
+On the CPU (NumPy) path the features are identical to the HuggingFace extractor bit
+for bit, which is what makes an int8 graph decode the same text as the pipeline it
+was quantised from.
+
+Lay the model out as:
+
+```
+model.int8.onnx   # or model.onnx; inputs input_features, attention_mask; output logits
+vocab.txt         # "<token> <id>" per line, from vocab.json, with the pad token as <blk> and | as ▁
+config.json       # {"model_type": "w2v-bert-ctc", "subsampling_factor": 640}
+```
+
+`subsampling_factor` is 640: 10 ms frames, stacked in pairs, then the adapter's
+stride of 2. It scales token timestamps and nothing else. Load with
+`onnx_asr.load_model("w2v-bert-ctc", path, quantization="int8")`.
+
+## NVIDIA NeMo QuartzNet/Jasper
+
+> [!NOTE]
+> These conversion instructions were contributed by [JarbasAI](https://github.com/JarbasAl).
+> The project maintainer has not personally tested this conversion procedure.
+
+Install **NeMo Toolkit**:
+
+```sh
+pip install "nemo_toolkit[asr]"
+```
+
+QuartzNet and Jasper are convolutional character CTC models. They take 64 log-mel
+features, not 80, and `ConvASREncoder._prepare_for_export` turns off every
+`MaskedConv1d` before the trace, so the exported graph has no time mask and the
+exporter drops the unused `length` input. onnx-asr feeds `length` only when the graph
+declares it, so the length-free export loads as `nemo-conformer-ctc`:
+
+```py
+import json
+from pathlib import Path
+
+import nemo.collections.asr as nemo_asr
+
+model = nemo_asr.models.ASRModel.from_pretrained("stt_en_jasper10x5dr")
+# QuartzNet checkpoints are on the NGC catalog as `stt_<lang>_quartznet15x5`. Names
+# that NeMo does not list are loaded from the downloaded file instead:
+# model = nemo_asr.models.ASRModel.restore_from("stt_en_quartznet15x5.nemo")
+
+onnx_dir = Path("quartznet-onnx")
+onnx_dir.mkdir(exist_ok=True)
+model.export(str(onnx_dir / "model.onnx"))
+
+# Character models have a vocabulary, not a tokenizer. onnx-asr renders the space
+# token as U+2581 and the CTC blank, which NeMo keeps implicit, as the last id.
+with Path(onnx_dir, "vocab.txt").open("wt") as f:
+    for i, token in enumerate([*model.decoder.vocabulary, "<blk>"]):
+        f.write(f"{'▁' if token == ' ' else token} {i}\n")
+
+with Path(onnx_dir, "config.json").open("wt") as f:
+    json.dump(
+        {
+            "model_type": "nemo-conformer-ctc",
+            "features_size": model.cfg.preprocessor.features,
+            "subsampling_factor": 2,
+        },
+        f,
+        indent=2,
+    )
+```
+
+`features_size` is 64 for QuartzNet15x5 and Jasper10x5. onnx-asr uses the `nemo64`
+preprocessor with a 20 ms Hann window, a 10 ms frame step, a 512-point FFT, and
+per-feature normalization. NeMo models with 80 or 128 mel features use a 25 ms window.
+`subsampling_factor` is 2, the stride of the first convolution; it determines valid
+output lengths for CTC decoding and scales token timestamps.
+
+With convolution masks disabled in the exported graph, padding can affect valid
+output frames when recordings of different lengths are processed in a batch. A
+recording may therefore produce different results alone and in a batch. Process
+recordings individually when results must not depend on other recordings in a batch.
+
+Avoid dynamic quantization for QuartzNet and Jasper. It produces `ConvInteger`
+nodes that the ONNX Runtime CPU execution provider cannot run. For these models,
+use static QDQ quantization with calibration data.
+
 ## HuggingFace Wav2Vec2 with per-language adapters
 
 `facebook/mms-1b-all` is one 1B-parameter base with a small attention adapter and a
@@ -224,8 +412,7 @@ module:
 import torch
 from transformers import Wav2Vec2ForCTC
 
-model = Wav2Vec2ForCTC.from_pretrained("facebook/mms-1b-all", target_lang="eng",
-                                       ignore_mismatched_sizes=True).eval()
+model = Wav2Vec2ForCTC.from_pretrained("facebook/mms-1b-all", target_lang="eng", ignore_mismatched_sizes=True).eval()
 keys = sorted(n for n, _ in model.named_parameters() if ".adapter_layer." in n)
 keys += ["lm_head.weight", "lm_head.bias"]
 
@@ -539,79 +726,6 @@ release. `inesc-id/EBranch-w2vBERT2-EP`, for example, sets `use_rope: true` and
 `pos_enc_layer_type: ''`, which no public ESPnet accepts. Check that the checkpoint loads
 with `strict=True` before you export; if keys such as `attn.use_rope.freqs` are reported
 as unexpected, the model needs code that the release does not have.
-## Speech-LLM (audio encoder + projector + causal LM)
-
-Models in this family transcribe with a causal language model that receives audio
-embeddings, for example Qwen3-ASR, SLAM-ASR and Cohere Transcribe. The export has
-three graphs:
-
-| File | Inputs | Outputs |
-| --- | --- | --- |
-| `encoder.onnx` | `input_features` `(1, mel, frames)`, and, for windowed encoders, `valid_indices` `(L,)` and `attn_bias` `(1, 1, L, L)` | `audio_embeds` `(1, L, hidden)` |
-| `embed_tokens.onnx` | `input_ids` `(1, S)` | `inputs_embeds` `(1, S, hidden)` |
-| `decoder.onnx` | `inputs_embeds` `(1, S, hidden)`, `attn_bias` `(1, 1, S, P + S)`, `position_ids` `(1, S)`, `past_key_values.{i}.{key,value}` `(1, kv_heads, P, head_dim)` | `logits` `(1, S, vocab)`, `present.{i}.{key,value}` `(1, kv_heads, P + S, head_dim)` |
-
-`encoder.onnx` must include the projector, so its output is already in the
-embedding space of the language model. `attn_bias` is an additive float mask, so
-the runtime controls the attention pattern and the graphs need no branches. The
-audio encoder of Qwen3-ASR attends inside fixed windows, and the runtime builds
-that block-diagonal mask in NumPy. An encoder that attends over the whole fixed
-feature length, like a Whisper encoder, declares only `input_features`, and the
-runtime then sends the features unchanged.
-
-Add a `config.json`:
-
-```json
-{
-    "model_type": "speech-llm",
-    "features_size": 128,
-    "preprocessor": "whisper128",
-    "n_window": 50,
-    "n_window_infer": 800,
-    "eos_token_ids": [151643, 151645],
-    "max_sequence_length": 512,
-    "prompt_prefix_ids": [151644, 8948],
-    "prompt_suffix_ids": [151645, 198],
-    "language_prompt_ids": {"English": [151644, 8948]},
-    "text_start_token_id": 151704,
-    "tokenizer_type": "byte-level",
-    "normalize_waveform": false
-}
-```
-
-The prompt token ids are encoded at export time with the Hugging Face tokenizer,
-so the package needs no tokenizer at runtime. `prompt_prefix_ids` ends with the
-audio start token and `prompt_suffix_ids` starts with the audio end token; the
-audio embeddings go between them. `language_prompt_ids` and `language_suffix_ids`
-are optional and give one prefix (or suffix) per language for the `language`
-argument: Qwen3-ASR puts the language marker before the audio, Voxtral puts it
-after. `text_start_token_id` is also
-optional: some models write a preamble before the transcription (Qwen3-ASR
-writes the detected language), and the runtime drops everything up to and
-including that marker token.
-
-Two more optional keys cover the differences between model families:
-
-* `tokenizer_type` is `"byte-level"` (default) or `"sentencepiece"`.
-* `normalize_waveform` scales the waveform to zero mean and unit variance before
-  the feature extractor. SLAM-ASR models need this.
-
-For detokenization, save the tokenizer vocabulary as `vocab.json` (a
-`{token: id}` map). Byte-level BPE tokens are decoded with the standard GPT-2
-byte table, the same way as for Whisper. SentencePiece tokens are decoded by
-replacing the space marker and resolving `<0xHH>` byte-fallback tokens.
-
-For a SLAM-ASR model the audio embeddings come before the prompt, so
-`prompt_prefix_ids` is empty and `prompt_suffix_ids` holds the whole prompt.
-
-An export script for `Qwen/Qwen3-ASR-0.6B-hf` is in the
-[issue #73 discussion](https://github.com/istupakov/onnx-asr/issues/73).
-
-Limitations:
-
-* The runtime processes one waveform at a time, so a batch is a loop.
-* Greedy decoding only.
-* Custom prompts are not supported; only the baked prompt ids.
 
 ### Prompted decoding (OWSM style)
 
@@ -802,14 +916,14 @@ Graph contract:
 | Input | `speech_lengths`, int32, `[batch]` |
 | Output | `logits`, float32, `[batch, num_tokens, vocab_size]`, unnormalized |
 | Output | `token_num`, int32, `[batch]`, the CIF token count |
-| Preprocessor | `wespeaker` — a plain kaldi fbank of an int16 scaled waveform |
+| Preprocessor | `kaldi_hamming` — a plain kaldi fbank of an int16 scaled waveform |
 | Subsampling factor | 6, the LFR hop |
 | Vocabulary | `tokens.txt`, renamed to `vocab.txt` |
 | End of sequence | the `</s>` token |
 
 The 560 dim input is the FunASR `WavFrontend` output: an 80 dim kaldi fbank, then a low
 frame rate stack of 7 frames with a hop of 6, then the `am.mvn` mean variance
-statistics. The `wespeaker` preprocessor already computes the fbank, so the runtime
+statistics. The `kaldi_hamming` preprocessor already computes the fbank, so the runtime
 adds only the LFR stack and the CMVN, with the statistics in `config.json`.
 
 Two details are easy to get wrong and are quiet when wrong:
@@ -837,7 +951,7 @@ import onnxruntime as rt
 meta = rt.InferenceSession("model.onnx").get_modelmeta().custom_metadata_map
 config = {
     "model_type": "paraformer",
-    "preprocessor": "wespeaker",
+    "preprocessor": "kaldi_hamming",
     "subsampling_factor": 6,
     "waveform_scale": 1 << 15,
     "lfr_window_size": int(meta["lfr_window_size"]),
@@ -851,3 +965,48 @@ with open("config.json", "wt") as f:
 
 The streaming Paraformer models use a different graph with encoder and decoder states
 and need a streaming runtime, so they are out of scope here.
+
+## Useful Sensors Moonshine
+
+Install **transformers** and **optimum**:
+
+```sh
+pip install "transformers>=4.48" "optimum[exporters]" onnx
+```
+
+Export the encoder and the merged decoder with `optimum-cli`:
+
+```sh
+optimum-cli export onnx --model UsefulSensors/moonshine-base --task automatic-speech-recognition-with-past ./moonshine-onnx
+```
+
+This writes `encoder_model.onnx`, `decoder_model.onnx`, `decoder_with_past_model.onnx`
+and `decoder_model_merged.onnx`, plus `config.json` and `tokenizer.json`. onnx-asr uses
+`encoder_model.onnx`, `decoder_model_merged.onnx`, `tokenizer.json` and `config.json`,
+and finds the graphs in the export root or in an `onnx` subdirectory. The merged
+decoder comes from the export post-processing, so do not pass `--no-post-process`.
+The published `onnx-community/moonshine-{tiny,base}-ONNX` repositories are this export,
+with the quantized variants added.
+
+The graph contract is:
+
+| File | Inputs | Outputs |
+| --- | --- | --- |
+| `encoder_model.onnx` | `input_values` `(batch, samples)` | `last_hidden_state` `(batch, frames, hidden)` |
+| `decoder_model_merged.onnx` | `input_ids` `(batch, tokens)`, `encoder_hidden_states`, `use_cache_branch` `(1,)`, `past_key_values.{i}.{decoder,encoder}.{key,value}` | `logits` `(batch, tokens, vocab)`, `present.{i}.{decoder,encoder}.{key,value}` |
+
+The encoder must declare `input_values` as its only input. Moonshine reads the raw
+16 kHz waveform, there is no log-mel front end and no feature extractor asset, so
+onnx-asr runs the `identity` preprocessor and binds that one input. Check the encoder
+inputs after the export; a graph that also declares `attention_mask` is not the one
+onnx-asr loads.
+
+`config.json` needs no editing. The `model_type` of the Hugging Face config is already
+`moonshine`, and onnx-asr reads `decoder_start_token_id`, `eos_token_id` and
+`max_position_embeddings` from it.
+
+The tokenizer stays in `tokenizer.json`. onnx-asr reads `model.vocab` and
+`added_tokens` from it, decodes `<0xHH>` byte-fallback tokens, turns `▁` into a space
+and drops the added tokens, so no `vocab.txt` is needed.
+
+The published checkpoints are English only.

@@ -2,16 +2,16 @@
 
 import json
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
-import onnxruntime as rt
 from onnxruntime import OrtValue
 
-from onnx_asr.asr import BaseAsr, Preprocessor, TimestampedResult
-from onnx_asr.onnx import OnnxSessionOptions, TensorRtOptions, get_onnx_device
+from onnx_asr.asr import BaseAsr, TimestampedResult
+from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, create_onnx_session, get_onnx_device
+from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.utils import is_float32_array
 
 
@@ -34,8 +34,9 @@ class Moonshine(BaseAsr):
         model_files: dict[str, Path],
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
+        decoder_config: OnnxSessionOptions | None = None,
     ):
-        super().__init__(model_files, preprocessor_factory, onnx_options)
+        super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
 
         with model_files["tokenizer"].open("rt", encoding="utf-8") as f:
             tokenizer = json.load(f)
@@ -49,22 +50,13 @@ class Moonshine(BaseAsr):
         self._eos_token_id: int = self.config.get("eos_token_id", vocab["</s>"])
         self._max_sequence_length: int = self.config.get("max_position_embeddings", 512)
 
-        self._encoder = rt.InferenceSession(model_files["encoder"], **onnx_options)
-        self._decoder = rt.InferenceSession(model_files["decoder"], **onnx_options)
+        self._encoder = create_onnx_session(model_files["encoder"], onnx_options)
+        self._decoder = create_onnx_session(model_files["decoder"], onnx_options)
         self._device_type, self._device_id = get_onnx_device(self._encoder)
 
     @staticmethod
-    def _get_excluded_providers() -> list[str]:
+    def _get_excluded_providers() -> Sequence[str | Provider]:
         return TensorRtOptions.get_provider_names()
-
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        suffix = "?" + quantization if quantization else ""
-        return {
-            "encoder": f"**/encoder_model{suffix}.onnx",
-            "decoder": f"**/decoder_model_merged{suffix}.onnx",
-            "tokenizer": "tokenizer.json",
-        }
 
     @property
     def _preprocessor_name(self) -> str:
@@ -141,6 +133,7 @@ class Moonshine(BaseAsr):
         self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> Iterator[TimestampedResult]:
         """Recognize waveforms batch."""
+        self._check_audio_duration(waveforms_len)
         encoder_out = self._encode(waveforms, waveforms_len)
         tokens = np.full((len(waveforms), 1), self._bos_token_id, dtype=np.int64)
 

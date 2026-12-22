@@ -11,7 +11,7 @@ logit row per output token and decoding is one argmax per row.
 
 The graph expects the FunASR frontend output, which is a kaldi fbank of an int16
 scaled waveform, then a low frame rate stack (m=7, n=6), then the `am.mvn` mean
-variance statistics. Only the fbank is a preprocessor step, and the `wespeaker`
+variance statistics. Only the fbank is a preprocessor step, and the `kaldi_hamming`
 preprocessor already computes it. The LFR stack and the CMVN stay in this class,
 with the statistics in `config.json`, because the graphs are copied byte for byte
 from the sherpa-onnx repositories and are not re-exported.
@@ -26,10 +26,10 @@ from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
-import onnxruntime as rt
 
-from onnx_asr.asr import Preprocessor, TimestampedResult, _AsrWithDecoding
-from onnx_asr.onnx import OnnxSessionOptions
+from onnx_asr.asr import TimestampedResult, _AsrWithDecoding
+from onnx_asr.onnx import OnnxSessionOptions, create_onnx_session
+from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.utils import is_float32_array, is_int32_array, log_softmax
 
 EOS_TOKEN = "</s>"
@@ -44,11 +44,12 @@ class Paraformer(_AsrWithDecoding):
         model_files: dict[str, Path],
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
+        decoder_config: OnnxSessionOptions | None = None,
     ):
-        super().__init__(model_files, preprocessor_factory, onnx_options)
+        super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
         config = typing.cast(dict[str, typing.Any], self.config)
 
-        self._model = rt.InferenceSession(model_files["model"], **onnx_options)
+        self._model = create_onnx_session(model_files["model"], onnx_options)
         # The FunASR frontend runs the fbank on an int16 scaled waveform. The scale
         # matters because the log floor and the CMVN both depend on it.
         self._waveform_scale = float(config.get("waveform_scale", 1 << 15))
@@ -58,15 +59,12 @@ class Paraformer(_AsrWithDecoding):
         self._cmvn_mul = np.array(config["inv_stddev"], dtype=np.float32)
         self._eos_idx = next(id for id, token in self._vocab.items() if token == EOS_TOKEN)
 
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        suffix = "?" + quantization if quantization else ""
-        return {"model": f"model{suffix}.onnx", "vocab": "vocab.txt", "config": "config.json"}
-
     @property
     def _preprocessor_name(self) -> str:
         config = typing.cast(dict[str, typing.Any], self.config)
-        return str(config.get("preprocessor", "wespeaker"))
+        name = str(config.get("preprocessor", "kaldi_hamming"))
+        # published exports name this fbank after the WeSpeaker front end
+        return "kaldi_hamming" if name == "wespeaker" else name
 
     @property
     def _subsampling_factor(self) -> int:
@@ -103,7 +101,7 @@ class Paraformer(_AsrWithDecoding):
         return speech.astype(np.float32), -(-features_lens // n)
 
     def _encode(
-        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64]
+        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
         logits, token_num = self._model.run(
             ["logits", "token_num"], {"speech": features, "speech_lengths": features_lens.astype(np.int32)}
@@ -114,7 +112,7 @@ class Paraformer(_AsrWithDecoding):
 
     def _decoding(
         self, encoder_out: npt.NDArray[np.float32], encoder_out_lens: npt.NDArray[np.int64], /, **kwargs: object | None
-    ) -> Iterator[tuple[Iterable[int], None, Iterable[float] | None]]:
+    ) -> Iterator[tuple[Iterable[int], None, Iterable[float] | None, None]]:
         need_logprobs = kwargs.get("need_logprobs")
         for logits, token_num in zip(encoder_out, encoder_out_lens, strict=True):
             tokens = logits[:token_num].argmax(axis=-1)
@@ -127,12 +125,18 @@ class Paraformer(_AsrWithDecoding):
                 else None
             )
             # Paraformer has no per token frame index, so there are no timestamps.
-            yield tokens.tolist(), None, logprobs
+            yield tokens.tolist(), None, logprobs, None
 
     def _decode_tokens(
-        self, ids: Iterable[int], indices: Iterable[int] | None, logprobs: Iterable[float] | None
+        self,
+        ids: Iterable[int],
+        indices: Iterable[int] | None,
+        logprobs: Iterable[float] | None,
+        end_indices: Iterable[int] | None,
+        *,
+        metadata: dict[str, str] | None = None,
     ) -> TimestampedResult:
-        result = super()._decode_tokens(ids, indices, logprobs)
+        result = super()._decode_tokens(ids, indices, logprobs, end_indices, metadata=metadata)
         assert result.tokens is not None
         result.text = self._join(result.tokens)
         return result
@@ -168,5 +172,6 @@ class Paraformer(_AsrWithDecoding):
             **kwargs: Passed on to the decoding.
 
         """
+        self._check_audio_duration(waveforms_len)
         logits, token_num = self._encode(*self._features(waveforms, waveforms_len))
         return map(self._decode_tokens, *zip(*self._decoding(logits, token_num, **kwargs), strict=False))

@@ -5,12 +5,16 @@ from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
-import onnx
 import pytest
-from onnx import TensorProto, helper, numpy_helper
 
-from onnx_asr.asr import Preprocessor, TimestampedResult
+from onnx_asr.asr import TimestampedResult
+from onnx_asr.model_specs import _ASR_MODELS
 from onnx_asr.models.paraformer import Paraformer
+from onnx_asr.preprocessors.preprocessor import Preprocessor
+
+pytest.importorskip("onnx")
+import onnx
+from onnx import TensorProto, helper, numpy_helper
 
 VOCAB = 10
 EOS_ID = 2
@@ -164,7 +168,7 @@ def test_token_num_truncates_the_argmax(model: Paraformer, token_num: int, expec
     # count into ceil(frames / 6), so pick the frame count that gives the token count.
     logits = np.zeros((1, len(TOKEN_IDS), VOCAB), dtype=np.float32)
     logits[0, np.arange(len(TOKEN_IDS)), TOKEN_IDS] = 1.0
-    ((tokens, indices, _logprobs),) = model._decoding(logits, np.array([token_num], dtype=np.int64))
+    ((tokens, indices, _logprobs, _ends),) = model._decoding(logits, np.array([token_num], dtype=np.int64))
     assert [VOCAB_TXT_INV[i] for i in tokens] == expected
     assert indices is None
 
@@ -177,15 +181,15 @@ def test_a_token_num_past_the_logits_is_clipped(model: Paraformer) -> None:
     speech = np.zeros((1, 4, LFR_M * FEAT_DIM), dtype=np.float32)
     logits, token_num = model._encode(speech, np.array([len(TOKEN_IDS) + 100], dtype=np.int64))
     assert token_num.tolist() == [len(TOKEN_IDS)]
-    ((tokens, _, _),) = model._decoding(logits, token_num)
+    ((tokens, _, _, _),) = model._decoding(logits, token_num)
     assert list(tokens) == TOKEN_IDS[:5]
 
 
 def test_zero_token_num_gives_empty_text(model: Paraformer) -> None:
     logits = np.zeros((1, len(TOKEN_IDS), VOCAB), dtype=np.float32)
-    ((tokens, _, _),) = model._decoding(logits, np.array([0], dtype=np.int64))
+    ((tokens, _, _, _),) = model._decoding(logits, np.array([0], dtype=np.int64))
     assert list(tokens) == []
-    assert model._decode_tokens([], None, None).text == ""
+    assert model._decode_tokens([], None, None, None).text == ""
 
 
 def _reference_lfr(features: np.ndarray, m: int = LFR_M, n: int = LFR_N) -> np.ndarray:
@@ -228,9 +232,9 @@ def test_batch_padding_does_not_change_the_short_item(model: Paraformer) -> None
 
 
 def test_model_files() -> None:
-    assert Paraformer._get_model_files() == {
+    assert _ASR_MODELS["paraformer"].file_patterns(None) == {
         "model": "model.onnx",
         "vocab": "vocab.txt",
         "config": "config.json",
     }
-    assert Paraformer._get_model_files("int8")["model"] == "model?int8.onnx"
+    assert _ASR_MODELS["paraformer"].file_patterns("int8")["model"] == "model?int8.onnx"

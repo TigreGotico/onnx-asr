@@ -1,190 +1,96 @@
-"""Tests for the sensevoice model family with tiny generated ONNX graphs."""
-
 import json
 from pathlib import Path
+from unittest.mock import Mock
 
 import numpy as np
-import numpy.typing as npt
-import onnx
 import pytest
-from onnx import TensorProto, helper, numpy_helper
 
-from onnx_asr.asr import Preprocessor, TimestampedResult
-from onnx_asr.models.sensevoice import SenseVoice
-
-BLANK_ID = 0
-VOCAB = 10
-EVENT_ID = 3
-EMOTION_ID = 4
-
-VOCAB_TXT = {
-    "<blk>": BLANK_ID,
-    "▁hello": 1,
-    "▁world": 2,
-    "<|Speech|>": EVENT_ID,
-    "<|NEUTRAL|>": EMOTION_ID,
-    "<|en|>": 5,
-    "<|zh|>": 6,
-    "<|woitn|>": 7,
-    "<|withitn|>": 8,
-    "▁there": 9,
-}
-LANGUAGES = {"en": 5, "zh": 6}
-TEXTNORM = {"woitn": 7, "withitn": 8}
-
-# Speech frames that collapse to [hello, world].
-SPEECH_IDS = [1, 1, BLANK_ID, 2]
-
-
-def _const(name: str, array: np.ndarray) -> onnx.NodeProto:
-    return helper.make_node("Constant", [], [name], value=numpy_helper.from_array(array, name + "_value"))
-
-
-def _make_model(path: Path) -> None:
-    """Echo the prompt ids back as the first four CTC frames, then a fixed transcript.
-
-    The language and textnorm graph inputs become output tokens, so a runtime that
-    fails to forward them shows up as a wrong rich token rather than silently passing.
-    """
-    nodes = [
-        _const("eye", np.eye(VOCAB, dtype=np.float32)),
-        _const("event_emotion", np.array([EVENT_ID, EMOTION_ID], dtype=np.int64)),
-        _const("speech_ids", np.array(SPEECH_IDS, dtype=np.int64)),
-        _const("zero", np.array(0.0, dtype=np.float32)),
-        _const("batch_axis", np.array([0], dtype=np.int64)),
-        helper.make_node("Concat", ["language", "event_emotion", "textnorm", "speech_ids"], ["ids"], axis=0),
-        helper.make_node("Gather", ["eye", "ids"], ["frames"], axis=0),
-        helper.make_node("Unsqueeze", ["frames", "batch_axis"], ["logprobs_clean"]),
-        # touch the features so a wrong feature shape is still an error
-        helper.make_node("ReduceSum", ["features"], ["features_sum"], keepdims=0),
-        helper.make_node("Mul", ["features_sum", "zero"], ["features_bias"]),
-        helper.make_node("Add", ["logprobs_clean", "features_bias"], ["logprobs"]),
-        helper.make_node("Shape", ["ids"], ["logprobs_lens"]),
-    ]
-    graph = helper.make_graph(
-        nodes,
-        "sensevoice",
-        [
-            helper.make_tensor_value_info("features", TensorProto.FLOAT, [1, "time", 80]),
-            helper.make_tensor_value_info("features_lens", TensorProto.INT64, [1]),
-            helper.make_tensor_value_info("language", TensorProto.INT64, [1]),
-            helper.make_tensor_value_info("textnorm", TensorProto.INT64, [1]),
-        ],
-        [
-            helper.make_tensor_value_info("logprobs", TensorProto.FLOAT, [1, "time_out", VOCAB]),
-            helper.make_tensor_value_info("logprobs_lens", TensorProto.INT64, [1]),
-        ],
-    )
-    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)])
-    model.ir_version = 10
-    onnx.checker.check_model(model)
-    onnx.save(model, str(path))
-
-
-SEEN_WAVEFORMS: list[np.ndarray] = []
-
-
-def _identity_preprocessor(_name: str) -> Preprocessor:
-    def preprocessor(
-        waveforms: npt.NDArray[np.float32], waveforms_lens: npt.NDArray[np.int64]
-    ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
-        SEEN_WAVEFORMS.append(waveforms)
-        features = np.zeros((waveforms.shape[0], 20, 80), dtype=np.float32)
-        return features, waveforms_lens
-
-    return preprocessor
+import onnx_asr
+from onnx_asr.utils import LanguageNotSupportedError
 
 
 @pytest.fixture
-def model(tmp_path: Path) -> SenseVoice:
-    _make_model(tmp_path / "model.onnx")
-
-    with (tmp_path / "vocab.txt").open("wt", encoding="utf-8") as f:
-        for token, id in VOCAB_TXT.items():
-            f.write(f"{token} {id}\n")
+def session_factory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Mock:
     config = {
         "model_type": "sensevoice",
-        "preprocessor": "identity",
+        "features_size": 80,
+        "language_slots": {"auto": 0, "zh": 3, "en": 4, "nospeech": 13},
+        "textnorm": {"withitn": 14, "woitn": 15},
         "subsampling_factor": 6,
-        "languages": LANGUAGES,
-        "textnorm": TEXTNORM,
-        "default_language": "en",
-        "default_textnorm": "woitn",
     }
-    with (tmp_path / "config.json").open("wt", encoding="utf-8") as f:
-        json.dump(config, f)
-
-    files = {
-        "model": tmp_path / "model.onnx",
-        "vocab": tmp_path / "vocab.txt",
-        "config": tmp_path / "config.json",
-    }
-    return SenseVoice(files, _identity_preprocessor, {})
-
-
-def test_the_waveform_is_scaled_to_the_int16_range_before_the_fbank(model: SenseVoice) -> None:
-    # FunASR takes the fbank of an int16 scaled waveform. The log floor and the CMVN
-    # baked into the graph both assume that scale, so a unit-scale waveform is wrong.
-    SEEN_WAVEFORMS.clear()
-    waveform = np.full((1, 16_000), 0.5, dtype=np.float32)
-    list(model.recognize_batch(waveform, np.array([16_000], dtype=np.int64)))
-    assert len(SEEN_WAVEFORMS) == 1
-    assert SEEN_WAVEFORMS[0].dtype == np.float32
-    np.testing.assert_allclose(SEEN_WAVEFORMS[0], 0.5 * 32768.0)
+    (tmp_path / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    (tmp_path / "model.onnx").touch()
+    (tmp_path / "vocab.txt").write_text(
+        "<blk> 0\n<|en|> 1\n<|HAPPY|> 2\n<|Speech|> 3\n<|withitn|> 4\n▁Hi 5\n<|nospeech|> 6\n<|woitn|> 7\n",
+        encoding="utf-8",
+    )
+    factory = Mock()
+    monkeypatch.setattr("onnx_asr.onnx.rt.InferenceSession", factory)
+    return factory
 
 
-def _recognize(model: SenseVoice, **kwargs: object) -> TimestampedResult:
-    waveform = np.zeros((1, 16_000), dtype=np.float32)
-    (result,) = model.recognize_batch(waveform, np.array([16_000], dtype=np.int64), **kwargs)
-    return result
+@pytest.fixture
+def session(session_factory: Mock) -> Mock:
+    model = Mock()
+    session_factory.return_value = model
+    return model
 
 
-def test_rich_tokens_are_kept_out_of_the_text(model: SenseVoice) -> None:
-    assert _recognize(model).text == "hello world"
+@pytest.mark.parametrize(
+    ("provider", "prefix"),
+    [("TensorrtExecutionProvider", "trt"), ("NvTensorRTRTXExecutionProvider", "nv")],
+)
+def test_sensevoice_profiles(tmp_path: Path, session_factory: Mock, provider: str, prefix: str) -> None:
+    onnx_asr.load_model(
+        path=tmp_path,
+        providers=[provider],
+        preprocessor_config={"use_numpy_preprocessors": True},
+        tensorrt_profile={"opt": {"batch": 2, "waveform_len_ms": 1005}, "max": {"batch": 3}},
+    )
+    encoder = next(call for call in session_factory.call_args_list if call.args[0] == tmp_path / "model.onnx")
+    options = encoder.kwargs["provider_options"][0]
+    assert options[f"{prefix}_profile_min_shapes"] == "features:1x1x80,features_lens:1,language:1,textnorm:1"
+    assert options[f"{prefix}_profile_opt_shapes"] == "features:2x99x80,features_lens:2,language:2,textnorm:2"
+    assert options[f"{prefix}_profile_max_shapes"] == "features:3x2998x80,features_lens:3,language:3,textnorm:3"
 
 
-def test_rich_tokens_stay_in_the_token_list(model: SenseVoice) -> None:
-    result = _recognize(model)
-    assert result.tokens is not None
-    assert result.tokens[:4] == ["<|en|>", "<|Speech|>", "<|NEUTRAL|>", "<|woitn|>"]
+def test_sensevoice_batch(tmp_path: Path, session: Mock) -> None:
+    model = onnx_asr.load_model(path=tmp_path, preprocessor_config={"use_numpy_preprocessors": True}).with_timestamps()
+    assert model.supported_languages == ("en", "zh")
+    ids = np.array([[1, 2, 3, 4, 5, 5, 0, 5], [6, 0, 0, 4, 0, 0, 5, 5]], dtype=np.int64)
+    session.run.return_value = [ids, np.full(ids.shape, -0.5, np.float32), np.array([8, 6], np.int64)]
+    speech, silence = model.recognize([np.zeros(n, np.float32) for n in (4000, 2000)])
+    outputs, inputs = session.run.call_args.args
+    assert outputs == ["token_ids", "token_logprobs", "logprobs_lens"]
+    np.testing.assert_array_equal(inputs["language"], [0, 0])
+    np.testing.assert_array_equal(inputs["textnorm"], [14, 14])
+    assert speech.metadata == {"language": "en", "emotion": "happy", "event": "speech", "textnorm": "withitn"}
+    assert speech.text == "Hi Hi"
+    assert speech.tokens == [" Hi", " Hi"]
+    assert speech.timestamps == pytest.approx([0.0, 0.18])
+    assert speech.end_timestamps == pytest.approx([0.12, 0.24])
+    assert speech.logprobs == [-1.0, -0.5]
+    assert silence.language is None
+    assert silence.metadata == {"textnorm": "withitn"}
+    assert silence.text == ""
 
 
-def test_language_reaches_the_graph(model: SenseVoice) -> None:
-    result = _recognize(model, language="zh")
-    assert result.tokens is not None
-    assert result.tokens[0] == "<|zh|>"
-
-
-def test_default_language_is_used_when_none_is_given(model: SenseVoice) -> None:
-    result = _recognize(model)
-    assert result.tokens is not None
-    assert result.tokens[0] == "<|en|>"
-
-
-@pytest.mark.parametrize(("use_itn", "expected"), [(True, "<|withitn|>"), (False, "<|woitn|>")])
-def test_use_itn_selects_the_textnorm_prompt(model: SenseVoice, use_itn: bool, expected: str) -> None:
-    result = _recognize(model, use_itn=use_itn)
-    assert result.tokens is not None
-    assert result.tokens[3] == expected
-
-
-def test_unknown_language_is_rejected(model: SenseVoice) -> None:
-    with pytest.raises(ValueError, match="Unknown language"):
-        _recognize(model, language="klingon")
-
-
-def test_timestamps_use_the_lfr_subsampling_factor(model: SenseVoice) -> None:
-    assert model._subsampling_factor == 6
-    result = _recognize(model)
-    assert result.timestamps is not None
-    # four prompt frames, then the first speech token
-    assert result.timestamps[4] == pytest.approx(0.01 * 6 * 4)
-
-
-def test_model_files() -> None:
-    assert SenseVoice._get_model_files() == {
-        "model": "model.onnx",
-        "vocab": "vocab.txt",
-        "config": "config.json",
-    }
-    assert SenseVoice._get_model_files("int8")["model"] == "model?int8.onnx"
+def test_sensevoice_options(tmp_path: Path, session: Mock) -> None:
+    model = onnx_asr.load_model("sensevoice", tmp_path, preprocessor_config={"use_numpy_preprocessors": True})
+    audio = np.zeros(1600, np.float32)
+    for code in ("fr", "nospeech"):
+        with pytest.raises(LanguageNotSupportedError):
+            model.recognize(audio, language=code)
+    session.run.assert_not_called()
+    session.run.return_value = [
+        np.array([[1, 2, 3, 7, 5, 0]], np.int64),
+        np.zeros((1, 6), np.float32),
+        np.array([6], np.int64),
+    ]
+    result = model.with_timestamps().recognize(audio, language="zh", itn=False)
+    inputs = session.run.call_args.args[1]
+    np.testing.assert_array_equal(inputs["language"], [3])
+    np.testing.assert_array_equal(inputs["textnorm"], [15])
+    assert result.language == "en"
+    assert result.metadata is not None
+    assert result.metadata["textnorm"] == "woitn"

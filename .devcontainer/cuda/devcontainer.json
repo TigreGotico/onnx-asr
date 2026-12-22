@@ -5,11 +5,15 @@
 	"build": {
 		"dockerfile": "Dockerfile"
 	},
+	"runArgs": [
+		"--security-opt=seccomp=unconfined",
+		"--security-opt=apparmor=unconfined"
+	],
 	"hostRequirements": {
 		"gpu": true
 	},
 	"features": {
-		"ghcr.io/devcontainers/features/common-utils:2": {
+		"ghcr.io/devcontainers/features/common-utils:2.7.2": {
 			"username": "ubuntu"
 		}
 	},
@@ -34,5 +38,6 @@
 		"UV_PROJECT_ENVIRONMENT": "/home/ubuntu/.venv"
 	},
 	"postCreateCommand": "curl -LsSf https://astral.sh/uv/install.sh | sh",
-	"postStartCommand": "uv sync --extra gpu"
+	"postStartCommand": "uv sync --extra gpu",
+	"waitFor": "postStartCommand"
 }

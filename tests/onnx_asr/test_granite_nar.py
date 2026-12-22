@@ -5,12 +5,15 @@ from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
-import onnx
 import pytest
-from onnx import TensorProto, helper, numpy_helper
 
-from onnx_asr.asr import Preprocessor
+from onnx_asr.model_specs import _ASR_MODELS
 from onnx_asr.models.granite_nar import GraniteNar, _ctc_collapse, _insertion_slots
+from onnx_asr.preprocessors.preprocessor import Preprocessor
+
+pytest.importorskip("onnx")
+import onnx
+from onnx import TensorProto, helper, numpy_helper
 
 HIDDEN = 4
 VOCAB = 8
@@ -202,9 +205,9 @@ def test_editor_sees_the_interleaved_hypothesis(model: GraniteNar) -> None:
 
 
 def test_model_files() -> None:
-    assert GraniteNar._get_model_files() == {
+    assert _ASR_MODELS["granite-nar"].file_patterns(None) == {
         "encoder": "**/encoder.onnx",
         "editor": "**/editor.onnx",
         "vocab": "vocab.json",
     }
-    assert GraniteNar._get_model_files("int8")["encoder"] == "**/encoder?int8.onnx"
+    assert _ASR_MODELS["granite-nar"].file_patterns("int8")["encoder"] == "**/encoder?int8.onnx"

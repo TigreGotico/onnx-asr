@@ -6,12 +6,14 @@ from typing import cast
 
 import numpy as np
 import numpy.typing as npt
-import onnx
 import pytest
-from onnx import TensorProto, helper, numpy_helper
 
-from onnx_asr.asr import Preprocessor
 from onnx_asr.models.speech_llm import SpeechLlm, _post_cnn_length
+from onnx_asr.preprocessors.preprocessor import Preprocessor
+
+pytest.importorskip("onnx")
+import onnx
+from onnx import TensorProto, helper, numpy_helper
 
 HIDDEN = 4
 VOCAB = 8

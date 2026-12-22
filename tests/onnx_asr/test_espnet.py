@@ -4,17 +4,27 @@ import json
 from pathlib import Path
 
 import numpy as np
-import onnx
 import pytest
-from onnx import TensorProto, helper, numpy_helper
 
+from onnx_asr.model_specs import _ASR_MODELS
 from onnx_asr.models.espnet import EspnetAED, EspnetCtc
 from onnx_asr.preprocessors.preprocessor import IdentityPreprocessor
+
+pytest.importorskip("onnx")
+import onnx
+from onnx import TensorProto, helper, numpy_helper
 
 VOCAB = ["<blk>", "<unk>", "▁ola", "▁mundo", "s", "▁e", "▁tu", "<sos/eos>"]
 VOCAB_SIZE = len(VOCAB)
 FEATURES_SIZE = 160
 ENCODER_SIZE = 16
+
+
+@pytest.fixture(autouse=True)
+def _features_are_not_audio(monkeypatch: pytest.MonkeyPatch) -> None:
+    # These tests pass features through the identity preprocessor, so a length counts frames, not samples.
+    monkeypatch.setattr(EspnetCtc, "_check_audio_duration", lambda *_: None)
+    monkeypatch.setattr(EspnetAED, "_check_audio_duration", lambda *_: None)
 
 
 def write_model_files(path: Path, **files: onnx.ModelProto) -> dict[str, Path]:
@@ -107,13 +117,13 @@ def aed_model(tmp_path: Path) -> EspnetAED:
 
 
 def test_get_model_files() -> None:
-    assert EspnetCtc._get_model_files() == {
+    assert _ASR_MODELS["espnet-ctc"].file_patterns(None) == {
         "model": "model.onnx",
         "vocab": "vocab.txt",
         "config": "config.json",
     }
-    assert EspnetCtc._get_model_files("int8")["model"] == "model?int8.onnx"
-    assert EspnetAED._get_model_files("int8")["encoder"] == "encoder?int8.onnx"
+    assert _ASR_MODELS["espnet-ctc"].file_patterns("int8")["model"] == "model?int8.onnx"
+    assert _ASR_MODELS["espnet-aed"].file_patterns("int8")["encoder"] == "encoder?int8.onnx"
 
 
 def test_preprocessor_name(ctc_model: EspnetCtc, aed_model: EspnetAED) -> None:

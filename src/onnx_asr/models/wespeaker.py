@@ -5,10 +5,9 @@ from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
-import onnxruntime as rt
 
-from onnx_asr.asr import Preprocessor
-from onnx_asr.onnx import OnnxSessionOptions
+from onnx_asr.onnx import OnnxSessionOptions, Provider, create_onnx_session
+from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.se import SpeakerEmbedding
 from onnx_asr.utils import is_float32_array
 
@@ -30,17 +29,12 @@ class WespeakerEmbeddings(SpeakerEmbedding):
             onnx_options: Options for onnxruntime InferenceSession.
 
         """
-        self._model = rt.InferenceSession(model_files["model"], **onnx_options)
-        self._preprocessor = preprocessor_factory("wespeaker")
+        self._model = create_onnx_session(model_files["model"], onnx_options)
+        self._preprocessor = preprocessor_factory("kaldi_hamming")
 
     @staticmethod
-    def _get_excluded_providers() -> list[str]:
+    def _get_excluded_providers() -> list[Provider]:
         return []
-
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        suffix = "?" + quantization if quantization else ""
-        return {"model": f"*{suffix}.onnx"}
 
     def embedding(
         self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64]

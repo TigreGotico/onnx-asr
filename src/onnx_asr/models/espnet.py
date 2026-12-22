@@ -5,10 +5,10 @@ from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
-import onnxruntime as rt
 
-from onnx_asr.asr import Preprocessor, _AsrWithCtcDecoding, _AsrWithDecoding
-from onnx_asr.onnx import OnnxSessionOptions
+from onnx_asr.asr import _AsrWithCtcDecoding, _AsrWithDecoding
+from onnx_asr.onnx import OnnxSessionOptions, create_onnx_session
+from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.utils import is_float32_array, is_int64_array
 
 
@@ -32,17 +32,13 @@ class EspnetCtc(_Espnet, _AsrWithCtcDecoding):
         model_files: dict[str, Path],
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
+        decoder_config: OnnxSessionOptions | None = None,
     ):
-        super().__init__(model_files, preprocessor_factory, onnx_options)
-        self._model = rt.InferenceSession(model_files["model"], **onnx_options)
-
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        suffix = "?" + quantization if quantization else ""
-        return {"model": f"model{suffix}.onnx", "vocab": "vocab.txt", "config": "config.json"}
+        super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
+        self._model = create_onnx_session(model_files["model"], onnx_options)
 
     def _encode(
-        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64]
+        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
         logprobs, logprobs_lens = self._model.run(
             ["logprobs", "logprobs_lens"], {"features": features, "features_lens": features_lens.astype(np.int64)}
@@ -65,30 +61,21 @@ class EspnetAED(_Espnet):
         model_files: dict[str, Path],
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
+        decoder_config: OnnxSessionOptions | None = None,
     ):
-        super().__init__(model_files, preprocessor_factory, onnx_options)
-        self._encoder = rt.InferenceSession(model_files["encoder"], **onnx_options)
-        self._decoder = rt.InferenceSession(model_files["decoder"], **onnx_options)
+        super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
+        self._encoder = create_onnx_session(model_files["encoder"], onnx_options)
+        self._decoder = create_onnx_session(model_files["decoder"], onnx_options)
 
         tokens = {token: id for id, token in self._vocab.items()}
         self._eos_token_id = tokens["<sos/eos>"]
-
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        suffix = "?" + quantization if quantization else ""
-        return {
-            "encoder": f"encoder{suffix}.onnx",
-            "decoder": f"decoder{suffix}.onnx",
-            "vocab": "vocab.txt",
-            "config": "config.json",
-        }
 
     @property
     def _max_sequence_length(self) -> int:
         return int(self.config.get("max_sequence_length", 200))
 
     def _encode(
-        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64]
+        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
         encoder_out, encoder_out_lens = self._encoder.run(
             ["encoder_out", "encoder_out_lens"], {"features": features, "features_lens": features_lens.astype(np.int64)}
@@ -112,7 +99,7 @@ class EspnetAED(_Espnet):
 
     def _decoding(
         self, encoder_out: npt.NDArray[np.float32], encoder_out_lens: npt.NDArray[np.int64], /, **kwargs: object | None
-    ) -> Iterator[tuple[Iterable[int], None, Iterable[float]]]:
+    ) -> Iterator[tuple[Iterable[int], None, Iterable[float], None]]:
         batch_size = encoder_out.shape[0]
         batch_tokens = np.full((batch_size, 1), self._eos_token_id, dtype=np.int64)
         batch_logprobs = np.zeros((batch_size, 0), dtype=np.float32)
@@ -134,4 +121,4 @@ class EspnetAED(_Espnet):
 
         for tokens, logprobs in zip(batch_tokens[:, 1:], batch_logprobs, strict=True):
             mask = tokens != self._eos_token_id
-            yield tokens[mask], None, logprobs[mask]
+            yield tokens[mask], None, logprobs[mask], None

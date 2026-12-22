@@ -5,10 +5,10 @@ from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
-import onnxruntime as rt
 
-from onnx_asr.asr import Preprocessor, _AsrWithCtcDecoding
-from onnx_asr.onnx import OnnxSessionOptions
+from onnx_asr.asr import _AsrWithCtcDecoding
+from onnx_asr.onnx import OnnxSessionOptions, create_onnx_session
+from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.utils import is_float32_array, is_int64_array
 
 
@@ -20,14 +20,10 @@ class Wav2Vec2Ctc(_AsrWithCtcDecoding):
         model_files: dict[str, Path],
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
+        decoder_config: OnnxSessionOptions | None = None,
     ):
-        super().__init__(model_files, preprocessor_factory, onnx_options)
-        self._model = rt.InferenceSession(model_files["model"], **onnx_options)
-
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        suffix = "?" + quantization if quantization else ""
-        return {"model": f"model{suffix}.onnx", "vocab": "vocab.txt"}
+        super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
+        self._model = create_onnx_session(model_files["model"], onnx_options)
 
     @property
     def _preprocessor_name(self) -> str:
@@ -38,7 +34,7 @@ class Wav2Vec2Ctc(_AsrWithCtcDecoding):
         return int(self.config.get("subsampling_factor", 320))
 
     def _encode(
-        self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64]
+        self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
         (logprobs,) = self._model.run(
             ["logprobs"],
@@ -66,16 +62,12 @@ class Wav2Vec2BertCtc(_AsrWithCtcDecoding):
         model_files: dict[str, Path],
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
+        decoder_config: OnnxSessionOptions | None = None,
     ):
-        super().__init__(model_files, preprocessor_factory, onnx_options)
-        self._model = rt.InferenceSession(model_files["model"], **onnx_options)
+        super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
+        self._model = create_onnx_session(model_files["model"], onnx_options)
         mask_type = next(i.type for i in self._model.get_inputs() if i.name == "attention_mask")
         self._mask_dtype = np.int32 if mask_type == "tensor(int32)" else np.int64
-
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        suffix = "?" + quantization if quantization else ""
-        return {"model": f"model{suffix}.onnx", "vocab": "vocab.txt"}
 
     @property
     def _preprocessor_name(self) -> str:
@@ -87,7 +79,7 @@ class Wav2Vec2BertCtc(_AsrWithCtcDecoding):
         return int(self.config.get("subsampling_factor", 640))
 
     def _encode(
-        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64]
+        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
         mask = (np.arange(features.shape[1])[None, :] < features_lens[:, None]).astype(self._mask_dtype)
         (logits,) = self._model.run(["logits"], {"input_features": features, "attention_mask": mask})
@@ -113,9 +105,10 @@ class Wav2Vec2CtcLogits(_AsrWithCtcDecoding):
         model_files: dict[str, Path],
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
+        decoder_config: OnnxSessionOptions | None = None,
     ):
-        super().__init__(model_files, preprocessor_factory, onnx_options)
-        self._model = rt.InferenceSession(model_files["model"], **onnx_options)
+        super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
+        self._model = create_onnx_session(model_files["model"], onnx_options)
 
         blank_token = str(self.config.get("blank_token", "<pad>"))
         blank_idx = next((id for id, token in self._vocab.items() if token == blank_token), None)
@@ -123,11 +116,6 @@ class Wav2Vec2CtcLogits(_AsrWithCtcDecoding):
             msg = f"blank_token {blank_token!r} is not in tokens.txt"
             raise ValueError(msg)
         self._blank_idx = blank_idx
-
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        suffix = "?" + quantization if quantization else ""
-        return {"model": f"**/model{suffix}.onnx", "vocab": "**/tokens.txt"}
 
     @property
     def _preprocessor_name(self) -> str:
@@ -142,7 +130,7 @@ class Wav2Vec2CtcLogits(_AsrWithCtcDecoding):
         return bool(self.config.get("normalize_audio", True))
 
     def _encode(
-        self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64]
+        self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
         if self._normalize_audio:
             mask = np.arange(waveforms.shape[1])[None, :] < waveforms_len[:, None]

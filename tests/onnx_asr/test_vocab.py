@@ -5,15 +5,12 @@ import numpy as np
 import numpy.typing as npt
 import pytest
 
-from onnx_asr.asr import Preprocessor, _AsrWithDecoding
+from onnx_asr.asr import _AsrWithDecoding
+from onnx_asr.preprocessors.preprocessor import Preprocessor
 
 
 class _VocabOnlyAsr(_AsrWithDecoding):
     """Reads the vocabulary and nothing else, so the parser can be tested alone."""
-
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        return {"vocab": "tokens.txt"}
 
     @property
     def _preprocessor_name(self) -> str:
@@ -24,13 +21,13 @@ class _VocabOnlyAsr(_AsrWithDecoding):
         return 320
 
     def _encode(
-        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64]
+        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
         raise NotImplementedError
 
     def _decoding(
         self, encoder_out: npt.NDArray[np.float32], encoder_out_lens: npt.NDArray[np.int64], /, **kwargs: object | None
-    ) -> Iterator[tuple[Iterable[int], Iterable[int] | None, Iterable[float] | None]]:
+    ) -> Iterator[tuple[Iterable[int], Iterable[int] | None, Iterable[float] | None, Iterable[int] | None]]:
         raise NotImplementedError
 
 

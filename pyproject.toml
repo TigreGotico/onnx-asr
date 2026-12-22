@@ -5,11 +5,8 @@ build-backend = "hatchling.build"
 [project]
 name = "onnx-asr"
 dynamic = ["version"]
-dependencies = [
-    "numpy>=1.22.4",
-    "typing-extensions>=4.6.0; python_version < '3.11'",
-]
-requires-python = ">=3.10"
+dependencies = ["numpy>=1.23.5"]
+requires-python = ">=3.11"
 authors = [{ name = "Ilya Stupakov", email = "istupakov@gmail.com" }]
 description = "A lightweight Python package for Automatic Speech Recognition using ONNX models"
 readme = "README.md"
@@ -24,7 +21,6 @@ classifiers = [
     "Operating System :: OS Independent",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -39,15 +35,9 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-cpu = [
-    "onnxruntime<1.24; python_version < '3.11'",
-    "onnxruntime>=1.18.1, != 1.24.1, != 1.25.*, != 1.26.0",
-]
-gpu = [
-    "onnxruntime-gpu<1.24; python_version < '3.11'",
-    "onnxruntime-gpu>=1.18.1, != 1.24.1, != 1.25.*, != 1.26.0",
-]
-hub = ["huggingface-hub>=0.30.2"]
+cpu = ["onnxruntime>=1.18.1"]
+gpu = ["onnxruntime-gpu>=1.18.1"]
+hub = ["huggingface-hub>=0.25.0"]
 
 [project.urls]
 Homepage = "https://github.com/istupakov/onnx-asr"
@@ -60,46 +50,34 @@ Changelog = "https://github.com/istupakov/onnx-asr/releases"
 onnx-asr = "onnx_asr.cli:main"
 
 [dependency-groups]
-benchmark = [
-    "datasets>=4.8.4",
-    "jinja2>=3.1.6",
-    "jiwer>=3.1.0",
-    "pandas>=2.3.3",
-    "soundfile>=0.14.0",
-    "tqdm>=4.67.3",
-    { include-group = "jupyter" },
-]
 build = [
     "hatch-vcs>=0.5.0",
-    "hatchling>=1.28.0",
-    "ml-dtypes>=0.5.4",
-    "numpy>=2.2.6",
-    "onnxscript>=0.6.2",
+    "hatchling>=1.33.0",
+    "numpy>=2.4.6",
+    "onnxscript>=0.7.2",
 ]
 dev = [
-    "mypy>=1.20.1",
-    "ruff>=0.15.11",
+    "mypy>=2.5.0",
     "onnx-asr[hub]",
     { include-group = "build" },
+    { include-group = "docs" },
     { include-group = "jupyter" },
     { include-group = "test" },
 ]
 docs = [
-    "click>=8.3.2",
-    "markdown-callouts>=0.4.0",
-    "mkdocs-material[imaging]>=9.7.2",
-    "mkdocstrings[python]>=1.0.4",
-    "ruff>=0.15.11",
+    "mkdocstrings-python>=2.0.11",
+    "ruff>=0.17.8",
+    "zensical>=0.1.7",
 ]
-jupyter = ["ipykernel<7", "ipywidgets>=8.1.8", "nbstripout>=0.9.1"]
-test = ["pytest>=9.0.3", "pytest-cov>=7.0.0", "soundfile>=0.14.0"]
+jupyter = ["ipykernel>=7.4.0", "ipywidgets>=8.1.9", "nbstripout>=0.9.2"]
+test = ["pytest>=9.2.0", "pytest-cov>=7.1.0", "soundfile>=0.14.0"]
 test-all = [
-    "kaldi-native-fbank>=1.22.3",
-    "nemo-toolkit[asr]>=2.7.2",
-    "onnx>=1.21.0",
-    "openai-whisper>=20250625",
-    "torch>=2.11.0",
-    "torchaudio>=2.11.0",
+    "kaldi-native-fbank>=1.24.0",
+    "nemo-toolkit[asr]>=3.1.0",
+    "onnx>=1.23.2",
+    "torch>=2.15.0,<2.16",  # NeMo 3.1 still uses torch.jit.script.
+    "torchaudio>=2.11.1",
+    "transformers>=5.27.1",
     { include-group = "build" },
     { include-group = "test" },
 ]
@@ -114,7 +92,7 @@ cache-keys = [
 conflicts = [[{ extra = "cpu" }, { extra = "gpu" }]]
 
 [tool.uv.dependency-groups]
-test-all = { requires-python = ">=3.13" }
+test-all = { requires-python = ">=3.14" }
 
 [tool.uv.sources]
 torch = { index = "pytorch" }
@@ -134,11 +112,11 @@ only-packages = true
 [tool.hatch.build.targets.wheel.hooks.custom]
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.12"
 strict = true
 pretty = true
-untyped_calls_exclude = "onnxruntime"
-exclude = ["^preprocessors.", "^tests.preprocessors.", "^wrappers."]
+untyped_calls_exclude = ["onnxruntime"]
+exclude = ["^models/"]
 
 [[tool.mypy.overrides]]
 module = ["onnxruntime.*"]
@@ -146,26 +124,23 @@ follow_untyped_imports = true
 implicit_reexport = true
 
 [[tool.mypy.overrides]]
-module = ["soundfile.*"]
+module = [
+    "fireredvad.*", "gigaam.*", "kaldi_native_fbank.*", "nemo.*", "sherpa_onnx.*",
+    "soundfile.*", "tone.*", "torch.*", "torchaudio.*", "transformers.*",
+]
 ignore_missing_imports = true
-
-[[tool.mypy.overrides]]
-module = ["preprocessors.*"]
-follow_imports = "silent"
 
 [tool.ruff]
 line-length = 120
 indent-width = 4
-target-version = "py310"
 
 [tool.ruff.lint]
 select = ["ALL"]
 ignore = [
     "A001",
-    "A002",
     "ANN204",
     "ARG002",
-    "ARG004",
+    "CPY001",
     "D203",
     "D213",
     "COM812",
@@ -174,20 +149,15 @@ ignore = [
     "S101",
     "S105",
     "SLF001",
-    "TC",
+    "TC001",
+    "TC003",
+    "TC006",
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["ANN", "D", "FBT001", "PGH003", "PLR0911", "PLR2004"]
-"preprocessors/*" = ["ANN", "D103", "F821", "FBT", "N802", "N806"]
-"wrappers/*" = ["ANN401"]
+"tests/*" = ["ANN", "D", "FBT001"]
+"preprocessors/*" = ["ANN201", "D103", "F821", "FBT001", "N802"]
 "*.ipynb" = ["ANN", "D", "ERA", "RUF001", "T"]
-
-[tool.pytest]
-filterwarnings = [
-    "ignore::DeprecationWarning:onnxscript.*",
-    "ignore::DeprecationWarning:sys.*",
-]
 
 [tool.coverage.run]
 source = ["src", "preprocessors"]

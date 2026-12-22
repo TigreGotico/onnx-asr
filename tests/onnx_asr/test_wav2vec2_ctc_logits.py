@@ -5,8 +5,8 @@ import numpy as np
 import numpy.typing as npt
 import pytest
 
-from onnx_asr.asr import Preprocessor
 from onnx_asr.models.wav2vec2 import Wav2Vec2CtcLogits
+from onnx_asr.preprocessors.preprocessor import Preprocessor
 
 VOCAB_SIZE = 4
 

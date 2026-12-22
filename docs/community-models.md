@@ -61,6 +61,7 @@ collection uses an architecture supported by onnx-asr.
 | [IISc Vaani FastConformer](https://huggingface.co/models?author=OpenVoiceOS&library=onnx-asr&search=vaani) | Multilingual and individual Indic languages | NeMo TDT | The multilingual export includes FP32 and INT8. |
 | [NeMo Conformer family](https://huggingface.co/collections/OpenVoiceOS/stt-asr-onnx-nemo-conformer) | Multiple languages | NeMo CTC/RNN-T/TDT/AED | Includes Conformer, FastConformer, Parakeet, and Canary. |
 | [YuriyVNV's Parakeet fine-tunes](https://huggingface.co/models?author=OpenVoiceOS&library=onnx-asr&search=yuriyvnv-parakeet) | Polish, Estonian, Dutch, Slovenian, Portuguese | NeMo TDT | Language-specific Parakeet exports. |
+| [Meta Omnilingual ASR CTC](https://huggingface.co/models?search=omnilingual-asr-ctc&filter=onnx-asr) | 1600+ languages, one shared vocabulary | Omnilingual CTC | FP32 and INT8; Apache-2.0. |
 | [Wav2Vec2](https://huggingface.co/models?author=OpenVoiceOS&library=onnx-asr&other=wav2vec2-ctc) | Multiple languages | Wav2Vec2 CTC | Language-specific models from several upstream publishers. |
 
 ### One repository, one model per subfolder

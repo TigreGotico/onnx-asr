@@ -4,17 +4,20 @@ import json
 from pathlib import Path
 
 import numpy as np
-import onnx
 import pytest
-from onnx import TensorProto
-from onnx import helper as h
-from onnx import numpy_helper as nh
 
 import onnx_asr
 from onnx_asr.adapters import TextResultsAsrAdapter
 from onnx_asr.asr import BaseAsr
+from onnx_asr.model_specs import _ASR_MODELS, create_asr_resolver
 from onnx_asr.models.moonshine import Moonshine
 from onnx_asr.preprocessors.preprocessor import IdentityPreprocessor
+
+pytest.importorskip("onnx")
+import onnx
+from onnx import TensorProto
+from onnx import helper as h
+from onnx import numpy_helper as nh
 
 HIDDEN = 8
 HEADS = 2
@@ -154,7 +157,7 @@ def model(model_dir: Path) -> TextResultsAsrAdapter:
 
 
 def test_model_type_resolved_from_config(model_dir: Path) -> None:
-    resolver = onnx_asr.loader.create_asr_resolver(None, model_dir)
+    resolver = create_asr_resolver(local_dir=model_dir)
     assert resolver.model_type is Moonshine
 
 
@@ -214,6 +217,6 @@ def test_decode_tokens_replaces_invalid_utf8(model: TextResultsAsrAdapter) -> No
     [(None, "**/encoder_model.onnx"), ("int8", "**/encoder_model?int8.onnx")],
 )
 def test_model_files_globs(quantization: str | None, expected: str) -> None:
-    files = Moonshine._get_model_files(quantization)
+    files = _ASR_MODELS["moonshine"].file_patterns(quantization)
     assert files["encoder"] == expected
     assert files["tokenizer"] == "tokenizer.json"

@@ -8,6 +8,8 @@ import numpy as np
 import numpy.typing as npt
 
 import onnx_asr.preprocessors
+from onnx_asr.preprocessors.preprocessor import Preprocessor
+from onnx_asr.utils import ModelNotSupportedError
 
 
 class _NumpyPreprocessor:
@@ -23,10 +25,6 @@ class _NumpyPreprocessor:
             np.load(file) as data,
         ):
             self._melscale_fbanks = data[name]
-            if name == "gigaam_v3":
-                self._window = data["gigaam_v3_window"]
-            if name == "seamless":
-                self._window_f64 = data["seamless_window"]
 
 
 class GigaamPreprocessorNumpy(_NumpyPreprocessor):
@@ -38,13 +36,11 @@ class GigaamPreprocessorNumpy(_NumpyPreprocessor):
     _clamp_max = 1e9
 
     def __init__(self, name: str):  # noqa: D107
-        assert name in ("gigaam_v2", "gigaam_v3")
+        assert name in ("gigaam_v2", "gigaam_v4")
         super().__init__(name)
         self._v2 = name == "gigaam_v2"
         self._n_fft = self._sample_rate // (40 if self._v2 else 50)
-        self._win_length = self._n_fft
-        if self._v2:
-            self._window = np.hanning(self._win_length + 1)[:-1].astype(np.float32)
+        self._window = np.hanning(self._n_fft + 1)[:-1].astype(np.float32)
 
     def __call__(
         self, waveforms: npt.NDArray[np.float32], waveforms_lens: npt.NDArray[np.int64]
@@ -53,16 +49,14 @@ class GigaamPreprocessorNumpy(_NumpyPreprocessor):
         if self._v2:
             waveforms = np.pad(waveforms, ((0, 0), (self._n_fft // 2, self._n_fft // 2)), mode="reflect")
 
-        strided_input = np.lib.stride_tricks.sliding_window_view(waveforms, self._win_length, axis=1)[
-            :, :: self._hop_length
-        ]
+        strided_input = np.lib.stride_tricks.sliding_window_view(waveforms, self._n_fft, axis=1)[:, :: self._hop_length]
         strided_input = strided_input * self._window
         spectrum = np.abs(np.fft.rfft(strided_input, self._n_fft)).astype(np.float32) ** 2
 
         mel_energies = np.matmul(spectrum, self._melscale_fbanks)
 
         return np.log(np.clip(mel_energies, self._clamp_min, self._clamp_max)).transpose(0, 2, 1), (
-            waveforms_lens - (0 if self._v2 else self._win_length)
+            waveforms_lens - (0 if self._v2 else self._n_fft)
         ) // self._hop_length + 1
 
 
@@ -78,14 +72,14 @@ class KaldiPreprocessorNumpy(_NumpyPreprocessor):
     _float_eps = float(np.finfo(np.float32).eps)
 
     def __init__(self, name: str):  # noqa: D107
-        assert name in ("kaldi", "wespeaker")
-        super().__init__(name)
-        if name == "kaldi":
-            self._snip_edges = False
-            self._window = np.hanning(self._win_length).astype(np.float32) ** 0.85
-        else:
-            self._snip_edges = True
-            self._window = np.hamming(self._win_length).astype(np.float32)
+        assert name in ("kaldi_vosk", "kaldi_hamming", "kaldi_povey")
+        super().__init__("kaldi_vosk" if name == "kaldi_vosk" else "kaldi_full_band")
+        self._snip_edges = name != "kaldi_vosk"
+        self._window = (
+            np.hamming(self._win_length).astype(np.float32)
+            if name == "kaldi_hamming"
+            else np.hanning(self._win_length).astype(np.float32) ** 0.85
+        )
 
     def _symmetric_pad(
         self, waveforms: npt.NDArray[np.float32], waveforms_lens: npt.NDArray[np.int64]
@@ -138,6 +132,129 @@ class KaldiPreprocessorNumpy(_NumpyPreprocessor):
         return features, features_lens
 
 
+class NemoPreprocessorNumpy(_NumpyPreprocessor):
+    """Nemo preprocessor implementation with NumPy."""
+
+    _n_fft = 512
+    _win_length = 400
+    _hop_length = 160
+    _preemph = 0.97
+    _log_zero_guard_value = float(2**-24)
+
+    def __init__(self, name: str):  # noqa: D107
+        assert name.startswith("nemo")
+        super().__init__(name.removesuffix("_vad").removesuffix("_raw"))
+        self._normalize = not name.endswith(("_vad", "_raw"))
+        self._even_frames = name.endswith("_vad")
+        if name == "nemo64":
+            self._win_length = 320
+
+    def __call__(
+        self, waveforms: npt.NDArray[np.float32], waveforms_lens: npt.NDArray[np.int64]
+    ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
+        """Convert waveforms to model features."""
+        if self._preemph != 0.0:
+            waveforms = waveforms - self._preemph * np.pad(waveforms, ((0, 0), (1, 0)))[:, :-1]
+            waveforms[np.arange(waveforms.shape[-1]) >= waveforms_lens[:, None]] = 0
+
+        waveforms = np.pad(waveforms, ((0, 0), (self._n_fft // 2, self._n_fft // 2)))
+        strided_input = np.lib.stride_tricks.sliding_window_view(waveforms, self._n_fft, axis=1)[:, :: self._hop_length]
+        strided_input = strided_input * np.pad(
+            np.hanning(self._win_length), ((self._n_fft - self._win_length) // 2, (self._n_fft - self._win_length) // 2)
+        )
+        spectrogram = np.abs(np.fft.rfft(strided_input, self._n_fft)).astype(np.float32) ** 2
+        mel_spectrogram = np.matmul(spectrogram, self._melscale_fbanks)
+        log_mel_spectrogram = np.log(mel_spectrogram + self._log_zero_guard_value)
+
+        features_lens = waveforms_lens // self._hop_length
+        mask = np.arange(log_mel_spectrogram.shape[1])[None, :, None] < features_lens[:, None, None]
+        if not self._normalize:
+            features = np.where(mask, log_mel_spectrogram, 0.0)
+            if self._even_frames:
+                features = np.pad(features, ((0, 0), (0, features.shape[1] % 2), (0, 0)))
+            return features.transpose(0, 2, 1), features_lens
+        mean = np.divide(
+            np.where(mask, log_mel_spectrogram, 0.0).sum(axis=1, keepdims=True),
+            features_lens[:, None, None],
+            dtype=np.float32,
+        )
+        var = np.divide(
+            np.where(mask, (log_mel_spectrogram - mean) ** 2, 0.0).sum(axis=1, keepdims=True),
+            features_lens[:, None, None] - 1,
+            dtype=np.float32,
+        )
+        features = np.where(mask, (log_mel_spectrogram - mean) / (np.sqrt(var) + 1e-5), 0.0)
+        return features.transpose(0, 2, 1), features_lens
+
+
+class TenPreprocessorNumpy(_NumpyPreprocessor):
+    """Causal TEN VAD log-Mel features without model-specific normalization."""
+
+    _n_fft = 1024
+    _win_length = 768
+    _hop_length = 256
+    _preemph = np.float32(0.97)
+    _log_zero_guard_value = 1e-20
+
+    def __init__(self, name: str):  # noqa: D107
+        assert name == "ten"
+        super().__init__(name)
+        self._window = np.hanning(self._win_length + 1)[:-1].astype(np.float32)
+
+    def __call__(
+        self, waveforms: npt.NDArray[np.float32], waveforms_lens: npt.NDArray[np.int64]
+    ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
+        """Convert waveforms to causal features, padding the last partial hop."""
+        waveforms = np.where(np.arange(waveforms.shape[1]) < waveforms_lens[:, None], waveforms, 0.0)
+        tail = (-waveforms.shape[1]) % self._hop_length
+        waveforms = np.pad(waveforms, ((0, 0), (0, tail)))
+        waveforms = waveforms - self._preemph * np.pad(waveforms, ((0, 0), (1, 0)))[:, :-1]
+        waveforms = np.pad(waveforms, ((0, 0), (self._win_length - self._hop_length, 0)))
+        frames = np.lib.stride_tricks.sliding_window_view(waveforms, self._win_length, axis=1)[:, :: self._hop_length]
+        spectrum = np.abs(np.fft.rfft(frames * self._window, self._n_fft)).astype(np.float32) ** 2
+        log_mel_spectrogram = np.log(np.matmul(spectrum, self._melscale_fbanks) + self._log_zero_guard_value)
+        features_lens = (waveforms_lens + self._hop_length - 1) // self._hop_length
+        mask = np.arange(log_mel_spectrogram.shape[1]) < features_lens[:, None]
+        return np.where(mask[:, :, None], log_mel_spectrogram, 0.0).transpose(0, 2, 1), features_lens
+
+
+class WhisperPreprocessorNumpy(_NumpyPreprocessor):
+    """Whisper preprocessor implementation with NumPy."""
+
+    _sample_rate = 16_000
+    _chunk_length = 30
+    _n_fft = 400
+    _win_length = 400
+    _hop_length = 160
+    _clamp_min = 1e-10
+
+    def __init__(self, name: str):  # noqa: D107
+        assert name.startswith("whisper")
+        super().__init__(name)
+
+    def __call__(
+        self, waveforms: npt.NDArray[np.float32], waveforms_lens: npt.NDArray[np.int64]
+    ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
+        """Convert waveforms to model features."""
+        waveforms = waveforms[:, : self._chunk_length * self._sample_rate]
+        waveforms = np.pad(waveforms, ((0, 0), (0, self._chunk_length * self._sample_rate - waveforms.shape[-1])))
+        waveforms = np.pad(waveforms, ((0, 0), (self._n_fft // 2, self._n_fft // 2)), mode="reflect")
+
+        strided_input = np.lib.stride_tricks.sliding_window_view(waveforms, self._win_length, axis=1)[
+            :, :: self._hop_length
+        ]
+        strided_input = strided_input * np.hanning(self._win_length + 1)[:-1].astype(np.float32)
+        spectrum = np.abs(np.fft.rfft(strided_input, self._n_fft)[:, :-1]).astype(np.float32) ** 2
+
+        mel_spectrogram = np.matmul(spectrum, self._melscale_fbanks)
+        log_mel_spectrogram = np.log10(np.maximum(mel_spectrogram, self._clamp_min))
+        peak = log_mel_spectrogram.max(axis=(1, 2), keepdims=True)
+        features = (np.maximum(log_mel_spectrogram, peak - 8.0) + 4.0) / 4.0
+        return features.transpose(0, 2, 1), np.full_like(
+            waveforms_lens, self._chunk_length * self._sample_rate // self._hop_length
+        )
+
+
 class SeamlessPreprocessorNumpy(_NumpyPreprocessor):
     """SeamlessM4T (w2v-BERT 2.0) fbank preprocessor in NumPy.
 
@@ -159,7 +276,7 @@ class SeamlessPreprocessorNumpy(_NumpyPreprocessor):
     def __init__(self, name: str):  # noqa: D107
         assert name == "seamless"
         super().__init__(name)
-        self._window = self._window_f64
+        self._window = np.hanning(self._win_length) ** 0.85
 
     def __call__(
         self, waveforms: npt.NDArray[np.float32], waveforms_lens: npt.NDArray[np.int64]
@@ -204,87 +321,20 @@ class SeamlessPreprocessorNumpy(_NumpyPreprocessor):
         return features, features_lens // self._stride
 
 
-class NemoPreprocessorNumpy(_NumpyPreprocessor):
-    """Nemo preprocessor implementation with NumPy."""
-
-    _n_fft = 512
-    _win_length = 400
-    _hop_length = 160
-    _preemph = 0.97
-    _log_zero_guard_value = float(2**-24)
-
-    def __init__(self, name: str):  # noqa: D107
-        assert name.startswith("nemo")
-        self._normalize = not name.endswith("_raw")
-        super().__init__(name)
-
-    def __call__(
-        self, waveforms: npt.NDArray[np.float32], waveforms_lens: npt.NDArray[np.int64]
-    ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
-        """Convert waveforms to model features."""
-        if self._preemph != 0.0:
-            waveforms = waveforms - self._preemph * np.pad(waveforms, ((0, 0), (1, 0)))[:, :-1]
-            waveforms[np.arange(waveforms.shape[-1]) >= waveforms_lens[:, None]] = 0
-
-        waveforms = np.pad(waveforms, ((0, 0), (self._n_fft // 2, self._n_fft // 2)))
-        strided_input = np.lib.stride_tricks.sliding_window_view(waveforms, self._n_fft, axis=1)[:, :: self._hop_length]
-        strided_input = strided_input * np.pad(
-            np.hanning(self._win_length), ((self._n_fft - self._win_length) // 2, (self._n_fft - self._win_length) // 2)
-        )
-        spectrogram = np.abs(np.fft.rfft(strided_input, self._n_fft)).astype(np.float32) ** 2
-        mel_spectrogram = np.matmul(spectrogram, self._melscale_fbanks)
-        log_mel_spectrogram = np.log(mel_spectrogram + self._log_zero_guard_value)
-
-        features_lens = waveforms_lens // self._hop_length
-        mask = np.arange(log_mel_spectrogram.shape[1])[None, :, None] < features_lens[:, None, None]
-        if not self._normalize:
-            return np.where(mask, log_mel_spectrogram, 0.0).transpose(0, 2, 1), features_lens
-
-        mean = np.divide(
-            np.where(mask, log_mel_spectrogram, 0.0).sum(axis=1, keepdims=True),
-            features_lens[:, None, None],
-            dtype=np.float32,
-        )
-        var = np.divide(
-            np.where(mask, (log_mel_spectrogram - mean) ** 2, 0.0).sum(axis=1, keepdims=True),
-            features_lens[:, None, None] - 1,
-            dtype=np.float32,
-        )
-        features = np.where(mask, (log_mel_spectrogram - mean) / (np.sqrt(var) + 1e-5), 0.0)
-        return features.transpose(0, 2, 1), features_lens
-
-
-class WhisperPreprocessorNumpy(_NumpyPreprocessor):
-    """Whisper preprocessor implementation with NumPy."""
-
-    _sample_rate = 16_000
-    _chunk_length = 30
-    _n_fft = 400
-    _win_length = 400
-    _hop_length = 160
-    _clamp_min = 1e-10
-
-    def __init__(self, name: str):  # noqa: D107
-        assert name.startswith("whisper")
-        super().__init__(name)
-
-    def __call__(
-        self, waveforms: npt.NDArray[np.float32], waveforms_lens: npt.NDArray[np.int64]
-    ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
-        """Convert waveforms to model features."""
-        waveforms = waveforms[:, : self._chunk_length * self._sample_rate]
-        waveforms = np.pad(waveforms, ((0, 0), (0, self._chunk_length * self._sample_rate - waveforms.shape[-1])))
-        waveforms = np.pad(waveforms, ((0, 0), (self._n_fft // 2, self._n_fft // 2)), mode="reflect")
-
-        strided_input = np.lib.stride_tricks.sliding_window_view(waveforms, self._win_length, axis=1)[
-            :, :: self._hop_length
-        ]
-        strided_input = strided_input * np.hanning(self._win_length + 1)[:-1].astype(np.float32)
-        spectrum = np.abs(np.fft.rfft(strided_input, self._n_fft)[:, :-1]).astype(np.float32) ** 2
-
-        mel_spectrogram = np.matmul(spectrum, self._melscale_fbanks)
-        log_mel_spectrogram = np.log10(np.maximum(mel_spectrogram, self._clamp_min))
-        features = (np.maximum(log_mel_spectrogram, log_mel_spectrogram.max() - 8.0) + 4.0) / 4.0
-        return features.transpose(0, 2, 1), np.full_like(
-            waveforms_lens, self._chunk_length * self._sample_rate // self._hop_length
-        )
+def create_numpy_preprocessor(name: str) -> Preprocessor:
+    """Create a NumPy feature extractor by model family."""
+    match name:
+        case _ if name.startswith("gigaam"):
+            return GigaamPreprocessorNumpy(name)
+        case _ if name.startswith("kaldi"):
+            return KaldiPreprocessorNumpy(name)
+        case _ if name.startswith("nemo"):
+            return NemoPreprocessorNumpy(name)
+        case "seamless":
+            return SeamlessPreprocessorNumpy(name)
+        case "ten":
+            return TenPreprocessorNumpy(name)
+        case _ if name.startswith("whisper"):
+            return WhisperPreprocessorNumpy(name)
+        case _:
+            raise ModelNotSupportedError(name)

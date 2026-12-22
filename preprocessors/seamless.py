@@ -13,10 +13,14 @@ is taken, and the per-bin variance is the sample variance (ddof=1). Both are
 reproduced here.
 """
 
+from typing import Any, no_type_check
+
 import numpy as np
 import numpy.typing as npt
-from onnxscript import DOUBLE, FLOAT, INT64, script
+from onnxscript import DOUBLE, FLOAT, INT64, OnnxFunction, script
 from onnxscript import opset17 as op
+
+from preprocessors import onnx_asr_opset
 
 sample_rate = 16_000
 n_fft = 512
@@ -53,13 +57,8 @@ def seamless_mel_banks() -> npt.NDArray[np.float64]:
     return np.maximum(np.zeros(1), np.minimum(down_slopes, up_slopes))
 
 
-def povey_window() -> npt.NDArray[np.float64]:
-    """Build the Povey window: Hann to the power 0.85, symmetric, float64."""
-    return np.power(np.hanning(win_length), 0.85)
-
-
 seamless_mel_banks_f64 = seamless_mel_banks()
-seamless_window_f64 = povey_window()
+seamless_window_f64 = np.hanning(win_length) ** 0.85
 
 _dft_indices = np.arange(n_fft // 2 + 1)[:, np.newaxis] * np.arange(n_fft)[np.newaxis, :]
 _dft_angle = 2 * np.pi * _dft_indices / n_fft
@@ -79,7 +78,8 @@ shift_pads = np.array([0, 0, 1, 0, 0, -1], dtype=np.int64)
 fft_pads = np.array([0, 0, 0, 0, 0, n_fft - win_length], dtype=np.int64)
 
 
-@script()
+@no_type_check
+@script(onnx_asr_opset, default_opset=op)
 def frames_f64(waveforms: DOUBLE["batch_size", "N"]):
     """[batch, N] -> [batch, frames, win_length] without edge padding (snip_edges)."""
     samples = op.Squeeze(op.Shape(waveforms, start=1, end=2))
@@ -89,7 +89,12 @@ def frames_f64(waveforms: DOUBLE["batch_size", "N"]):
     return op.Gather(waveforms, indices, axis=1)
 
 
-@script(doc_string="Fbank feature extractor for w2v-BERT 2.0 models (SeamlessM4T front end)")
+@no_type_check
+@script(
+    onnx_asr_opset,
+    doc_string="Fbank feature extractor for w2v-BERT 2.0 models (SeamlessM4T front end)",
+    default_opset=op,
+)
 def SeamlessPreprocessor(
     waveforms: FLOAT["batch_size", "N"], waveforms_lens: INT64["batch_size"]
 ) -> tuple[FLOAT["batch_size", "T", num_mel_bins * stride], INT64["batch_size"]]:
@@ -134,3 +139,9 @@ def SeamlessPreprocessor(
     features = op.Reshape(padded_frames, shape)
     features_lens = frame_lens / stride
     return features, features_lens
+
+
+def create_preprocessor() -> OnnxFunction[..., Any]:
+    """Create the SeamlessM4T feature extractor."""
+    assert isinstance(SeamlessPreprocessor, OnnxFunction)
+    return SeamlessPreprocessor

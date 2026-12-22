@@ -14,7 +14,7 @@ from onnx_asr.utils import pad_list
 from preprocessors import nemo
 
 
-@pytest.fixture(scope="module", params=["nemo64", "nemo80", "nemo128", "nemo80_vad"])
+@pytest.fixture(scope="module", params=["nemo64", "nemo80", "nemo128", "nemo80_vad", "nemo128_raw"])
 def preprocessor_name(request: pytest.FixtureRequest) -> str:
     name = request.param
     assert isinstance(name, str)
@@ -25,7 +25,7 @@ def preprocessor_name(request: pytest.FixtureRequest) -> str:
 def n_mels(preprocessor_name: str) -> Literal[64, 80, 128]:
     if preprocessor_name == "nemo64":
         return 64
-    if preprocessor_name == "nemo128":
+    if preprocessor_name.startswith("nemo128"):
         return 128
     return 80
 
@@ -41,7 +41,7 @@ def preprocessor_origin(n_mels: Literal[64, 80, 128], preprocessor_name: str) ->
         features=n_mels,
         n_fft=512,
         window="hann",
-        normalize=None if vad else "per_feature",
+        normalize=None if vad or preprocessor_name.endswith("_raw") else "per_feature",
         preemph=0.97,
         dither=0.0,
         log_zero_guard_type="add",
@@ -53,7 +53,12 @@ def preprocessor_origin(n_mels: Literal[64, 80, 128], preprocessor_name: str) ->
 
 
 def preprocessor_torch(
-    waveforms: npt.NDArray[np.float32], lens: npt.NDArray[np.int64], n_mels: Literal[64, 80, 128], *, vad: bool = False
+    waveforms: npt.NDArray[np.float32],
+    lens: npt.NDArray[np.int64],
+    n_mels: Literal[64, 80, 128],
+    *,
+    vad: bool = False,
+    normalize: bool = True,
 ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
     win_length = 320 if n_mels == 64 else 400
     audio = torch.from_numpy(waveforms)
@@ -85,6 +90,8 @@ def preprocessor_torch(
         features = torch.where(mask, log_mel_spectrogram, 0)
         features = torch.nn.functional.pad(features, (0, features.shape[-1] % 2))
         return features.numpy(), features_lens.numpy()
+    if not normalize:
+        return torch.where(mask, log_mel_spectrogram, 0).numpy(), features_lens.numpy()
     mean = torch.where(mask, log_mel_spectrogram, 0).sum(dim=-1, keepdim=True) / features_lens[:, None, None]
     var = torch.where(mask, (log_mel_spectrogram - mean) ** 2, 0).sum(dim=-1, keepdim=True) / (
         features_lens[:, None, None] - 1
@@ -99,19 +106,20 @@ def preprocessor_torch(
 )
 def preprocessor(request: pytest.FixtureRequest, n_mels: Literal[64, 80, 128], preprocessor_name: str) -> Preprocessor:
     vad = preprocessor_name.endswith("_vad")
+    normalize = not preprocessor_name.endswith("_raw")
     match request.param:
         case "torch":
-            return partial(preprocessor_torch, n_mels=n_mels, vad=vad)
+            return partial(preprocessor_torch, n_mels=n_mels, vad=vad, normalize=normalize)
         case "numpy":
             return NemoPreprocessorNumpy(preprocessor_name)
         case "onnx_func":
-            return nemo.create_preprocessor(n_mels, vad=vad)
+            return nemo.create_preprocessor(n_mels, vad=vad, normalize=normalize)
         case "onnx_model":
             return OnnxPreprocessor(preprocessor_name, {})
         case "onnx_model_mt":
             return ConcurrentPreprocessor(OnnxPreprocessor(preprocessor_name, {}), 2)
         case "onnx_func_conv":
-            return nemo.create_preprocessor(n_mels, conv=True, vad=vad)
+            return nemo.create_preprocessor(n_mels, conv=True, vad=vad, normalize=normalize)
         case "onnx_model_conv":
             return OnnxPreprocessor(f"{preprocessor_name}_conv", {})
     raise ValueError(request.param)

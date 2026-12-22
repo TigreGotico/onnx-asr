@@ -50,6 +50,7 @@ class AsrConfig(TypedDict, total=False):
 
     model_type: str
     features_size: int
+    normalize: bool
     subsampling_factor: int
     max_audio_samples: int
     max_tokens_per_step: int

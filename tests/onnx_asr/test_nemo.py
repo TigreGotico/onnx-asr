@@ -1,5 +1,6 @@
 import pytest
 
+from onnx_asr.asr import AsrConfig
 from onnx_asr.models.nemo import NemoConformerAED, NemoConformerCtc, NemoConformerRnnt, NemoConformerTdt
 
 
@@ -26,3 +27,11 @@ def test_canary_preserves_punctuation_spacing() -> None:
     model = NemoConformerAED.__new__(NemoConformerAED)
     model._vocab = {0: ","}
     assert model._decode_text([" Hello", " ", ","]) == "Hello ,"
+
+
+@pytest.mark.parametrize(("config", "expected"), [({}, "nemo128"), ({"normalize": False}, "nemo128_raw")])
+def test_preprocessor_follows_the_normalize_setting(config: AsrConfig, expected: str) -> None:
+    model = object.__new__(NemoConformerRnnt)
+    model.config = {"features_size": 128, **config}
+
+    assert model._preprocessor_name == expected

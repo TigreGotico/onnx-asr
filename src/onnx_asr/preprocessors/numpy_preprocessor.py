@@ -143,8 +143,9 @@ class NemoPreprocessorNumpy(_NumpyPreprocessor):
 
     def __init__(self, name: str):  # noqa: D107
         assert name.startswith("nemo")
-        super().__init__(name.removesuffix("_vad"))
-        self._normalize = not name.endswith("_vad")
+        super().__init__(name.removesuffix("_vad").removesuffix("_raw"))
+        self._normalize = not name.endswith(("_vad", "_raw"))
+        self._even_frames = name.endswith("_vad")
         if name == "nemo64":
             self._win_length = 320
 
@@ -169,7 +170,8 @@ class NemoPreprocessorNumpy(_NumpyPreprocessor):
         mask = np.arange(log_mel_spectrogram.shape[1])[None, :, None] < features_lens[:, None, None]
         if not self._normalize:
             features = np.where(mask, log_mel_spectrogram, 0.0)
-            features = np.pad(features, ((0, 0), (0, features.shape[1] % 2), (0, 0)))
+            if self._even_frames:
+                features = np.pad(features, ((0, 0), (0, features.shape[1] % 2), (0, 0)))
             return features.transpose(0, 2, 1), features_lens
         mean = np.divide(
             np.where(mask, log_mel_spectrogram, 0.0).sum(axis=1, keepdims=True),

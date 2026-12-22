@@ -39,6 +39,7 @@ def create_preprocessors(*, conv: bool = False) -> dict[str, onnxscript.OnnxFunc
         "nemo80": nemo.create_preprocessor(80, conv=conv),
         "nemo80_vad": nemo.create_preprocessor(80, conv=conv, vad=True),
         "nemo128": nemo.create_preprocessor(128, conv=conv),
+        "nemo128_raw": nemo.create_preprocessor(128, conv=conv, normalize=False),
         "ten": ten.create_preprocessor(conv=conv),
         "whisper80": whisper.create_preprocessor(80, conv=conv),
         "whisper128": whisper.create_preprocessor(128, conv=conv),

@@ -25,15 +25,21 @@ melscale_fbanks128 = melscale_fbanks(n_fft // 2 + 1, 0, sample_rate // 2, 128, s
 
 
 def create_preprocessor(
-    n_mels: Literal[64, 80, 128], *, conv: bool = False, vad: bool = False
+    n_mels: Literal[64, 80, 128], *, conv: bool = False, vad: bool = False, normalize: bool = True
 ) -> OnnxFunction[..., Any]:
-    """Create a NeMo ASR or VAD feature extractor."""
+    """Create a NeMo ASR or VAD feature extractor.
+
+    `normalize=False` keeps the raw log-mel, for checkpoints trained with `normalize: NA`.
+    """
     filters = {64: melscale_fbanks64, 80: melscale_fbanks80, 128: melscale_fbanks128}[n_mels]
     window_length = win_length64 if n_mels == 64 else win_length
     window_pad = (n_fft - window_length) // 2
     window = np.pad(np.hanning(window_length), (window_pad, window_pad)).astype(np.float32).astype(np.float64)
-    description = "NeMo VAD" if vad else "NeMo ASR"
+    description = "NeMo VAD" if vad else "NeMo ASR" if normalize else "NeMo ASR, raw log-mel"
     coefficients = fourier_coefficients(n_fft)
+    # NeMo VAD pads to an even frame count (`pad_to=2`), raw ASR features do not.
+    frame_multiple = 2 if vad else 1
+    keep_raw = vad or not normalize  # onnxscript has no boolean operators
 
     @no_type_check
     @script(
@@ -69,11 +75,11 @@ def create_preprocessor(
         frames = op.Squeeze(op.Shape(raw_features, start=2, end=3))
         lens_3d = op.Unsqueeze(features_lens, axes=[1, 2])
         mask = op.Range(0, frames, 1) < lens_3d
-        if vad:
+        # One flat `if`: a second branch level renames the graph output.
+        if keep_raw:
             masked_features = op.Where(mask, raw_features, 0.0)
-            features = op.Pad(
-                masked_features, pads=op.Concat(op.Constant(value=[0, 0, 0, 0, 0]), op.Reshape(frames % 2, [1]), axis=0)
-            )
+            pad_end = op.Reshape(frames % frame_multiple, [1])
+            features = op.Pad(masked_features, pads=op.Concat(op.Constant(value=[0, 0, 0, 0, 0]), pad_end, axis=0))
         else:
             lens_3d = op.CastLike(lens_3d, raw_features)
             mean = op.ReduceSum(op.Where(mask, raw_features, 0.0), axes=[-1], keepdims=1) / lens_3d

@@ -179,11 +179,14 @@ class Resolver(Generic[T]):
         patterns = self.model_spec.file_patterns(quantization)
         files = ["config.json", "config.yaml"]
         for pattern in patterns.values():
+            if isinstance(pattern, str) and pattern.endswith("/*"):
+                continue  # members are fetched one by one
             if isinstance(pattern, OptionalFile):
                 if local_files_only:
                     continue
                 pattern = pattern.pattern
-            files.append(pattern)
+            # a pattern that ends with "/" names a directory of model assets
+            files.append(f"{pattern}**" if pattern.endswith("/") else pattern)
         files += [
             str(file_path.with_suffix(suffix))
             for file in files
@@ -227,6 +230,13 @@ class Resolver(Generic[T]):
 
     @staticmethod
     def _find_file(path: Path, filename: str) -> Path:
+        if filename.endswith("/*"):
+            # members arrive through `fetch`, so a missing directory is normal
+            return path / filename.removesuffix("/*")
+        if filename.endswith("/"):
+            if (path / filename).is_dir():
+                return path / filename
+            raise ModelFileNotFoundError(filename, path)
         files = [file for file in path.glob(filename) if file.is_file()]
         if not files and Path(filename).suffix == ".onnx":
             files = [file for file in path.glob(str(Path(filename).with_suffix(".ort"))) if file.is_file()]
@@ -263,6 +273,25 @@ class Resolver(Generic[T]):
             if self.offline:
                 raise
             return self._download_config(local_files_only=False)
+
+    def fetch(self, filename: str) -> Path:
+        """Locate one file of the model, downloading it when online.
+
+        Models with a directory of assets fetched on demand call this for one member,
+        for example `adapters/swh.npz`.
+        """
+        if self.local_dir and (path := self.local_dir / self.subfolder / filename).is_file():
+            return path
+        if not self.repo_id:
+            raise ModelFileNotFoundError(filename, self.local_dir or "")
+
+        member = (self.subfolder / filename).as_posix()
+        try:
+            return self._find_file(self._download([member], local_files_only=True) / self.subfolder, filename)
+        except FileNotFoundError:
+            if self.offline:
+                raise
+            return self._find_file(self._download([member], local_files_only=False) / self.subfolder, filename)
 
     def resolve_model(self, *, quantization: str | None = None) -> dict[str, Path]:
         """Locate the model files, downloading missing files when online.

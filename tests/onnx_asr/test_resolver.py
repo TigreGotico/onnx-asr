@@ -25,6 +25,7 @@ from onnx_asr.model_specs import (
     create_vad_resolver,
 )
 from onnx_asr.models.kaldi import KaldiTransducer
+from onnx_asr.models.moonshine import Moonshine
 from onnx_asr.models.nemo import NemoConformerAED, NemoConformerTdt
 from onnx_asr.models.tone import TOneCtc
 from onnx_asr.models.wespeaker import WespeakerEmbeddings
@@ -684,6 +685,7 @@ def test_public_parameters_reach_resolver(
         ("alphacep/vosk-model-small-ru", KaldiTransducer),
         ("t-tech/t-one", TOneCtc),
         ("onnx-community/whisper-tiny", WhisperHf),
+        ("onnx-community/moonshine-tiny-ONNX", Moonshine),
         ("istupakov/canary-180m-flash-onnx", NemoConformerAED),
     ],
 )

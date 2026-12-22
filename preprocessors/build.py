@@ -7,7 +7,7 @@ import numpy as np
 import numpy.typing as npt
 import onnxscript
 
-from preprocessors import gigaam, kaldi, nemo, resample, seamless, ten, whisper
+from preprocessors import gigaam, kaldi, nemo, resample, seamless, ten, w2vbert, whisper
 
 
 def save_onnx(function: onnxscript.OnnxFunction[..., Any], filename: Path, version: str) -> None:
@@ -80,6 +80,7 @@ def save_fbanks(preprocessors_dir: Path) -> None:
         "ten": ten.melscale_fbanks,
         "whisper80": whisper.melscale_fbanks80,
         "whisper128": whisper.melscale_fbanks128,
+        "w2vbert": w2vbert.w2vbert_mel_banks,
         "seamless": seamless.seamless_mel_banks_f64,
     }
     np.savez_compressed(Path(preprocessors_dir, "fbanks"), allow_pickle=False, **fbanks)

@@ -139,7 +139,8 @@ class Manager:
             return IdentityPreprocessor()
 
         preprocessor: Preprocessor
-        if self.use_numpy_preprocessors:
+        # There is no ONNX graph for the w2vbert features, so they are always NumPy.
+        if self.use_numpy_preprocessors or name == "w2vbert":
             preprocessor = create_numpy_preprocessor(name)
         else:
             use_conv = self.use_conv_preprocessors
@@ -208,12 +209,14 @@ class Manager:
                 self.default_onnx_config, excluded_providers=resolver.model_type._get_excluded_providers()
             )
         model_files = resolver.resolve_model(quantization=quantization)
+        fetcher = {"fetcher": resolver.fetch} if resolver.model_type._supports_fetcher else {}
         try:
             asr = resolver.model_type(
                 model_files,
                 self._create_preprocessor,
                 self._with_tensorrt_profile(config),
                 self._with_tensorrt_profile(decoder_config) if decoder_config is not None else None,
+                **fetcher,
             )
         except OnnxRuntimeFail as exc:
             self._add_onnxruntime_load_note(exc, from_hf_cache=resolver.local_dir is None)

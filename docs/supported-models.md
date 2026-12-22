@@ -136,6 +136,16 @@ a slash also work as `model_type`; full Hugging Face repository IDs do not.
 * `nemo-conformer-aed` for NeMo Canary with Transformer decoder
 * `cohere-transcribe-2` for Cohere Transcribe 2 with Transformer decoder
 * `sensevoice` for SenseVoice with CTC decoder
+* `speech-llm` for an audio encoder, projector and causal LM, for example Qwen3-ASR (see [conversion](conversion.md#speech-llm-audio-encoder--projector--causal-lm))
+* `granite-nar` for Granite Speech NAR, a CTC encoder and a bidirectional editor (see [conversion](conversion.md#granite-speech-nar-ctc-encoder--bidirectional-editor))
+* `paraformer` for FunASR Paraformer, non-autoregressive SAN-M with a CIF predictor (see [conversion](conversion.md#funasr-paraformer))
+`moonshine-tiny` and `moonshine-base` (English only) load the exports at `OpenVoiceOS-Model-Exports/moonshine-tiny-onnx` and
+`OpenVoiceOS-Model-Exports/moonshine-base-onnx`.
+* `moonshine` for Useful Sensors Moonshine, English only, exported with Hugging Face optimum (see [conversion](conversion.md#useful-sensors-moonshine))
+* `omnilingual-ctc` for Meta Omnilingual ASR CTC, one shared vocabulary for 1600+ languages (see [conversion](conversion.md#meta-omnilingual-asr-ctc))
+* `wav2vec2-adapters` for a shared Wav2Vec2 base with per-language adapter packs, such as Meta MMS; pass `language` to `recognize` (see [conversion](conversion.md#huggingface-wav2vec2-with-per-language-adapters))
+* `espnet-ctc` for ESPnet E-Branchformer with CTC decoder (see [conversion](conversion.md#espnet-e-branchformer-ctc-and-attention-decoder))
+* `espnet-aed` for ESPnet E-Branchformer with Transformer decoder (see [conversion](conversion.md#espnet-e-branchformer-ctc-and-attention-decoder))
 * `t-one-ctc` for T-Tech T-one with CTC decoder
 * `wav2vec2-ctc` for Hugging Face Wav2Vec2 with CTC decoder (see [conversion](conversion.md#hugging-face-wav2vec2-ctc))
 * `w2v-bert-ctc` for a HuggingFace w2v-BERT 2.0 graph that takes fbank `input_features` (see [conversion](conversion.md#huggingface-w2v-bert-20-ctc-pre-built-graphs))

@@ -5,18 +5,25 @@ from dataclasses import replace
 from typing import Literal, TypeAlias, Unpack
 
 from onnx_asr.models.cohere import CohereTranscribe
+from onnx_asr.models.espnet import EspnetAED, EspnetCtc
 from onnx_asr.models.firered import FireRedVad
 from onnx_asr.models.gigaam import GigaamMultilingualV2Rnnt, GigaamV2Ctc, GigaamV2Rnnt, GigaamV4Ctc, GigaamV4E2eCtc
 from onnx_asr.models.gigaam_vad import GigaamVad
+from onnx_asr.models.granite_nar import GraniteNar
 from onnx_asr.models.kaldi import KaldiTransducer
 from onnx_asr.models.marblenet import MarbleNetVad
+from onnx_asr.models.moonshine import Moonshine
 from onnx_asr.models.nemo import NemoConformerAED, NemoConformerCtc, NemoConformerRnnt, NemoConformerTdt
+from onnx_asr.models.omnilingual import OmnilingualCtc
+from onnx_asr.models.paraformer import Paraformer
 from onnx_asr.models.pyannote import PyAnnoteVad
 from onnx_asr.models.sensevoice import SenseVoice
 from onnx_asr.models.silero import SileroVad
+from onnx_asr.models.speech_llm import SpeechLlm
 from onnx_asr.models.ten import TenVad
 from onnx_asr.models.tone import TOneCtc
 from onnx_asr.models.wav2vec2 import Wav2Vec2BertCtc, Wav2Vec2Ctc
+from onnx_asr.models.wav2vec2_adapters import Wav2Vec2Adapters
 from onnx_asr.models.wespeaker import WespeakerEmbeddings
 from onnx_asr.models.whisper import WhisperHf, WhisperOrt
 from onnx_asr.resolver import FilePattern, ModelSpec, OptionalFile, Resolver, ResolverOptions
@@ -50,6 +57,8 @@ AsrNames = Literal[
     "alphacep/vosk-model-tajik",
     "t-tech/t-one",
     "whisper-base",
+    "moonshine-tiny",
+    "moonshine-base",
 ]
 """Supported ASR model names (can be automatically downloaded from the Hugging Face)."""
 
@@ -68,6 +77,14 @@ AsrTypeNames = Literal[
     "wav2vec2-ctc",
     "whisper-ort",
     "whisper",
+    "espnet-ctc",
+    "espnet-aed",
+    "wav2vec2-adapters",
+    "omnilingual-ctc",
+    "moonshine",
+    "paraformer",
+    "speech-llm",
+    "granite-nar",
 ]
 """Supported ASR model types."""
 
@@ -94,12 +111,21 @@ AsrTypes: TypeAlias = (
     | NemoConformerRnnt
     | NemoConformerAED
     | SenseVoice
+    | EspnetAED
+    | EspnetCtc
+    | Wav2Vec2Adapters
+    | OmnilingualCtc
+    | Moonshine
+    | Paraformer
+    | SpeechLlm
+    | GraniteNar
     | TOneCtc
     | Wav2Vec2BertCtc
     | Wav2Vec2Ctc
     | WhisperHf
     | WhisperOrt
 )
+
 VadTypes: TypeAlias = SileroVad | PyAnnoteVad | GigaamVad | MarbleNetVad | FireRedVad | TenVad
 
 
@@ -238,6 +264,10 @@ _WHISPER_HF = ModelSpec(
         generation_config=OptionalFile("generation_config.json"),
     ),
 )
+_MOONSHINE = ModelSpec(
+    Moonshine,
+    _file_patterns({"encoder": "**/encoder_model", "decoder": "**/decoder_model_merged"}, tokenizer="tokenizer.json"),
+)
 _ORUKEET = ModelSpec(
     NemoConformerTdt,
     _NEMO_TRANSDUCER_FILES,
@@ -265,6 +295,28 @@ _ASR_MODELS: Mapping[str, ModelSpec[AsrTypes]] = {
         ),
     ),
     "sensevoice": ModelSpec(SenseVoice, _file_patterns({"model": "model"}, vocab="vocab.txt", config="config.json")),
+    "espnet-ctc": ModelSpec(EspnetCtc, _file_patterns({"model": "model"}, vocab="vocab.txt", config="config.json")),
+    "espnet-aed": ModelSpec(
+        EspnetAED,
+        _file_patterns({"encoder": "encoder", "decoder": "decoder"}, vocab="vocab.txt", config="config.json"),
+    ),
+    "wav2vec2-adapters": ModelSpec(
+        Wav2Vec2Adapters, _file_patterns({"model": "model"}, adapters="adapters/*", vocabs="vocabs/*")
+    ),
+    "omnilingual-ctc": ModelSpec(OmnilingualCtc, _file_patterns({"model": "model"}, tokens="tokens.txt")),
+    "moonshine": _MOONSHINE,
+    "moonshine-tiny": replace(_MOONSHINE, repo_id="OpenVoiceOS-Model-Exports/moonshine-tiny-onnx"),
+    "moonshine-base": replace(_MOONSHINE, repo_id="OpenVoiceOS-Model-Exports/moonshine-base-onnx"),
+    "paraformer": ModelSpec(Paraformer, _file_patterns({"model": "model"}, vocab="vocab.txt", config="config.json")),
+    "speech-llm": ModelSpec(
+        SpeechLlm,
+        _file_patterns(
+            {"encoder": "**/encoder", "embed_tokens": "**/embed_tokens", "decoder": "**/decoder"}, vocab="vocab.json"
+        ),
+    ),
+    "granite-nar": ModelSpec(
+        GraniteNar, _file_patterns({"encoder": "**/encoder", "editor": "**/editor"}, vocab="vocab.json")
+    ),
     "t-one-ctc": _T_ONE_CTC,
     "t-tech/t-one": _T_ONE_CTC,
     "w2v-bert-ctc": ModelSpec(Wav2Vec2BertCtc, _CTC_FILES),

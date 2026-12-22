@@ -8,21 +8,24 @@ import json
 from pathlib import Path
 
 import numpy as np
-import onnx
 import onnxruntime as rt
 import pytest
-from onnx import TensorProto, helper
 
 import onnx_asr
-from onnx_asr.asr import FileFetcher, Preprocessor
+from onnx_asr.asr import FileFetcher
+from onnx_asr.model_specs import create_asr_resolver
 from onnx_asr.models.wav2vec2_adapters import (
     LanguageNotFoundError,
     LanguageNotSpecifiedError,
     MissingAdapterInputsError,
     Wav2Vec2Adapters,
 )
-from onnx_asr.resolver import Resolver
+from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.utils import ModelFileNotFoundError
+
+pytest.importorskip("onnx")
+import onnx
+from onnx import TensorProto, helper
 
 HIDDEN = 4
 SUBSAMPLING = 4
@@ -114,7 +117,7 @@ def model(model_dir: Path) -> onnx_asr.adapters.TextResultsAsrAdapter:
     return onnx_asr.load_model("wav2vec2-adapters", model_dir)
 
 
-def _waveform(frames: int = 3) -> np.ndarray:
+def _waveform(frames: int = 400) -> np.ndarray:  # 100 ms, the shortest audio that is accepted
     return np.arange(frames * HIDDEN * SUBSAMPLING // SUBSAMPLING, dtype=np.float32).reshape(1, -1)
 
 
@@ -272,7 +275,7 @@ def test_lazy_directory_is_not_downloaded_whole(monkeypatch: pytest.MonkeyPatch,
         return str(model_dir)
 
     monkeypatch.setattr("huggingface_hub.snapshot_download", snapshot_download)
-    resolver: Resolver[Wav2Vec2Adapters] = Resolver(Wav2Vec2Adapters, "org/repo")
+    resolver = create_asr_resolver("wav2vec2-adapters", repo_id="org/repo")
     resolver._download_model(None, local_files_only=True)
 
     patterns = seen["allow_patterns"]
@@ -282,21 +285,21 @@ def test_lazy_directory_is_not_downloaded_whole(monkeypatch: pytest.MonkeyPatch,
 
 
 def test_fetch_downloads_one_file(monkeypatch: pytest.MonkeyPatch, model_dir: Path) -> None:
-    asked: list[str] = []
+    asked: list[object] = []
 
-    def hf_hub_download(repo_id: str, filename: str, **kwargs: object) -> str:  # noqa: ARG001
-        asked.append(filename)
-        return str(model_dir / filename)
+    def snapshot_download(repo_id: str, **kwargs: object) -> str:  # noqa: ARG001
+        asked.append(kwargs["allow_patterns"])
+        return str(model_dir)
 
-    monkeypatch.setattr("huggingface_hub.hf_hub_download", hf_hub_download)
-    resolver: Resolver[Wav2Vec2Adapters] = Resolver(Wav2Vec2Adapters, "org/repo")
+    monkeypatch.setattr("huggingface_hub.snapshot_download", snapshot_download)
+    resolver = create_asr_resolver("wav2vec2-adapters", repo_id="org/repo")
 
     assert resolver.fetch("adapters/yy.npz") == model_dir / "adapters" / "yy.npz"
-    assert asked == ["adapters/yy.npz"]
+    assert asked == [["adapters/yy.npz"]]
 
 
 def test_fetch_uses_the_local_file_when_there_is_one(model_dir: Path) -> None:
-    resolver: Resolver[Wav2Vec2Adapters] = Resolver(Wav2Vec2Adapters, "org/repo", model_dir)
+    resolver = create_asr_resolver("wav2vec2-adapters", repo_id="org/repo", local_dir=model_dir)
     assert resolver.fetch("adapters/yy.npz") == model_dir / "adapters" / "yy.npz"
 
 
@@ -317,11 +320,14 @@ def test_another_language_is_fetched_on_use(lazy_dir: tuple[Path, list[str]], mo
     asr = _lazy_model(model_dir, remote, fetched)
     fetched.clear()
 
-    assert next(asr.recognize_batch(_waveform(), np.array([12], dtype=np.int64), language="yy")).text == "b"
+    assert (
+        next(asr.recognize_batch(_waveform(), np.array([_waveform().shape[1]], dtype=np.int64), language="yy")).text
+        == "b"
+    )
     assert fetched == ["adapters/yy.npz", "vocabs/yy.txt"]
 
     fetched.clear()
-    next(asr.recognize_batch(_waveform(), np.array([12], dtype=np.int64), language="yy"))
+    next(asr.recognize_batch(_waveform(), np.array([_waveform().shape[1]], dtype=np.int64), language="yy"))
     assert fetched == []
 
 
@@ -380,7 +386,10 @@ def test_local_directory_needs_no_fetcher(model_dir: Path) -> None:
         {},
     )
     assert asr.languages == ["xx", "yy"]
-    assert next(asr.recognize_batch(_waveform(), np.array([12], dtype=np.int64), language="yy")).text == "b"
+    assert (
+        next(asr.recognize_batch(_waveform(), np.array([_waveform().shape[1]], dtype=np.int64), language="yy")).text
+        == "b"
+    )
 
 
 def test_language_list_in_errors_is_short() -> None:

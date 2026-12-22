@@ -1,8 +1,11 @@
-"""Resolver for ASR and VAD models."""
+"""Resolve model files from local directories or Hugging Face Hub."""
 
 import json
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from glob import has_magic
 from pathlib import Path
-from typing import Generic, Protocol, TypeVar
+from typing import Generic, Self, TypeAlias, TypedDict, TypeVar, Unpack
 
 from onnx_asr.utils import (
     InvalidModelTypeInConfigError,
@@ -13,172 +16,258 @@ from onnx_asr.utils import (
     NoModelNameOrPathSpecifiedError,
 )
 
-model_repos = {
-    "gigaam-v2-ctc": "istupakov/gigaam-v2-onnx",
-    "gigaam-v2-rnnt": "istupakov/gigaam-v2-onnx",
-    "gigaam-v3-ctc": "istupakov/gigaam-v3-onnx",
-    "gigaam-v3-rnnt": "istupakov/gigaam-v3-onnx",
-    "gigaam-v3-e2e-ctc": "istupakov/gigaam-v3-onnx",
-    "gigaam-v3-e2e-rnnt": "istupakov/gigaam-v3-onnx",
-    "gigaam-multilingual-ctc": "istupakov/gigaam-multilingual-ctc-onnx",
-    "gigaam-multilingual-large-ctc": "istupakov/gigaam-multilingual-large-ctc-onnx",
-    "nemo-fastconformer-ru-ctc": "istupakov/stt_ru_fastconformer_hybrid_large_pc_onnx",
-    "nemo-fastconformer-ru-rnnt": "istupakov/stt_ru_fastconformer_hybrid_large_pc_onnx",
-    "nemo-parakeet-ctc-0.6b": "istupakov/parakeet-ctc-0.6b-onnx",
-    "nemo-parakeet-rnnt-0.6b": "istupakov/parakeet-rnnt-0.6b-onnx",
-    "nemo-parakeet-tdt-0.6b-v2": "istupakov/parakeet-tdt-0.6b-v2-onnx",
-    "nemo-parakeet-tdt-0.6b-v3": "istupakov/parakeet-tdt-0.6b-v3-onnx",
-    "nemo-canary-1b-v2": "istupakov/canary-1b-v2-onnx",
-    "whisper-base": "istupakov/whisper-base-onnx",
-    "silero": "istupakov/silero-vad-onnx",
-}
+T = TypeVar("T")
+T_co = TypeVar("T_co", covariant=True)
 
 
-LAZY_DIR_SUFFIX = "/*"
-"""A `_get_model_files` value that ends with this names a directory whose members are fetched on demand."""
+class ResolverOptions(TypedDict, total=False):
+    """Keyword options forwarded to the resolver."""
+
+    local_dir: str | Path | None
+    repo_id: str | None
+    revision: str | None
+    subfolder: str | None
+    offline: bool | None
 
 
-def _is_lazy_dir(filename: str) -> bool:
-    return filename.endswith(LAZY_DIR_SUFFIX)
+@dataclass(frozen=True)
+class OptionalFile:
+    """A glob pattern whose role is omitted when no file matches."""
+
+    pattern: str
 
 
-def _find_dir(path: Path, filename: str) -> Path:
-    """Resolve a directory of model assets."""
-    if _is_lazy_dir(filename):
-        # Members arrive one by one through `fetch`, so an empty or missing directory is normal.
-        return Path(path, filename.removesuffix(LAZY_DIR_SUFFIX))
-    directory = Path(path, filename)
-    if not directory.is_dir():
-        raise ModelFileNotFoundError(filename, path)
-    return directory
+FilePattern: TypeAlias = str | OptionalFile
 
 
-class _Model(Protocol):
-    _supports_fetcher: bool
+@dataclass(frozen=True)
+class ModelSpec(Generic[T_co]):
+    """Describe the implementation and file layout of a model export.
 
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]: ...
+    Attributes:
+        model_type: Class used to instantiate the model.
+        file_patterns: Callable that takes a quantization name (or `None` for the
+            default) and returns file roles mapped to glob patterns relative to the
+            model directory. Wrap a pattern in `OptionalFile` to allow a missing file.
+        repo_id: Default Hugging Face repository when this specification is selected
+            directly, not when it is inferred from `config.json`.
+        revision: Default Hub branch, tag, or commit.
+        subfolder: Default directory containing the export.
+        quantization: Default quantization variant of the export.
 
+    """
 
-T = TypeVar("T", bound=_Model)
+    model_type: type[T_co]
+    file_patterns: Callable[[str | None], Mapping[str, FilePattern]]
+    repo_id: str | None = None
+    revision: str | None = None
+    subfolder: str | None = None
+    quantization: str | None = None
 
 
 class Resolver(Generic[T]):
-    """Model resolver."""
+    """Select a model specification and locate its files locally or on the Hub."""
 
-    offline: bool = False
-    local_dir: Path | None = None
-    repo_id: str | None = None
-
-    def __init__(  # noqa: C901
+    def __init__(
         self,
-        model_type: type[T] | dict[str, type[T]],
-        model: str | None = None,
-        local_dir: str | Path | None = None,
+        models: ModelSpec[T] | Mapping[str, ModelSpec[T]],
         *,
+        local_dir: str | Path | None = None,
+        repo_id: str | None = None,
+        revision: str | None = None,
+        subfolder: str | None = None,
         offline: bool | None = None,
     ):
-        """Create model loader."""
-        if model is not None:
-            if "/" in model:
-                self.repo_id = model
-            elif model in model_repos:
-                self.repo_id = model_repos[model]
-            elif not (isinstance(model_type, dict) and model in model_type):
-                raise ModelNotSupportedError(model)
+        """Create a resolver for a model source.
 
-        if local_dir is not None:
-            self.local_dir = Path(local_dir)
-            if self.local_dir.exists():
-                self.offline = True
-                if not self.local_dir.is_dir():
-                    raise ModelPathNotDirectoryError(self.local_dir)
+        Args:
+            models: A fixed model specification or a mapping of names to specifications.
+                When inferring from the source, use `model_type` from `config.json` as the lookup key.
+            local_dir: Local directory or download destination.
+            repo_id: Explicit Hub repository ID, overriding any specification default.
+            revision: Hub branch, tag, or commit hash. Ignored for local files.
+            subfolder: Exact relative directory within the repository or local directory.
+                `None` uses the default subfolder, and `""` selects the root.
+            offline: Use only local files or the Hub cache if true. If false, a Hub
+                repository is required. If omitted, use offline mode when the local
+                directory already exists.
 
-        if offline is not None:
-            self.offline = offline
+        """
+        if isinstance(models, Mapping):
+            model_spec, model_specs = None, models
+        else:
+            model_spec, model_specs = models, None
+
+        if model_spec is not None and (repo_id is None or repo_id == model_spec.repo_id):
+            repo_id = model_spec.repo_id
+            if revision is None:
+                revision = model_spec.revision
+            if subfolder is None:
+                subfolder = model_spec.subfolder
+
+        self.repo_id = repo_id
+        self.revision = revision
+        self.subfolder = self._validate_subfolder(subfolder)
+
+        self.local_dir = Path(local_dir) if local_dir is not None else None
+        if self.local_dir is not None and self.local_dir.exists() and not self.local_dir.is_dir():
+            raise ModelPathNotDirectoryError(self.local_dir)
+
+        self.offline = offline if offline is not None else self.local_dir is not None and self.local_dir.exists()
 
         if not (self.repo_id or (self.offline and self.local_dir)):
             raise NoModelNameOrPathSpecifiedError
 
-        if isinstance(model_type, type):
-            self.model_type = model_type
-        elif model in model_type:
-            self.model_type = model_type[model]
+        if model_spec:
+            self.model_spec = model_spec
         else:
-            with self.resolve_config().open("rt", encoding="utf-8") as f:
-                config = json.load(f)
+            assert model_specs is not None
+            self.model_spec = self._resolve_model_spec(model_specs)
 
-            config_model_type: str = config.get("model_type")
-            if "/" in config_model_type or config_model_type not in model_type:
-                raise InvalidModelTypeInConfigError(config_model_type)
-            self.model_type = model_type[config_model_type]
+    @classmethod
+    def from_model(
+        cls,
+        model: str,
+        models: ModelSpec[T] | Mapping[str, ModelSpec[T]],
+        **kwargs: Unpack[ResolverOptions],
+    ) -> Self:
+        """Create a resolver from a model name, Hub repository ID, or local path.
+
+        A Hub ID replaces an omitted `repo_id`. A path starting with `./` is used instead of `local_dir`.
+        """
+        model_spec = models.get(model) if isinstance(models, Mapping) else None
+        if model.startswith("./"):
+            if kwargs.get("local_dir") is not None:
+                msg = "Specify the local directory either in 'model' or via 'path' ('local_dir'), not both."
+                raise ValueError(msg)
+            kwargs["local_dir"] = model
+        elif "/" in model and kwargs.get("repo_id") is None:
+            kwargs["repo_id"] = model
+        elif model_spec is None:
+            raise ModelNotSupportedError(model)
+
+        return cls(model_spec or models, **kwargs)
+
+    @staticmethod
+    def _validate_subfolder(subfolder: str | None) -> Path:
+        path = Path(subfolder or "")
+        if path.anchor or ".." in path.parts or has_magic(path.as_posix()):
+            msg = f"Subfolder must be a relative path without '..' or glob patterns: {path}"
+            raise ValueError(msg)
+        return path
+
+    def _resolve_model_spec(self, model_specs: Mapping[str, ModelSpec[T]]) -> ModelSpec[T]:
+        with self.resolve_config().open("rt", encoding="utf-8") as f:
+            config = json.load(f)
+
+        config_model_type = config.get("model_type") if isinstance(config, dict) else None
+        if not isinstance(config_model_type, str) or "/" in config_model_type or config_model_type not in model_specs:
+            raise InvalidModelTypeInConfigError(str(config_model_type))
+        return model_specs[config_model_type]
+
+    @property
+    def model_type(self) -> type[T]:
+        """Return the model class from the resolved specification."""
+        return self.model_spec.model_type
 
     def _download_config(self, *, local_files_only: bool) -> Path:
-        from huggingface_hub import hf_hub_download  # noqa: PLC0415
-
-        assert self.repo_id is not None
-        return Path(
-            hf_hub_download(self.repo_id, "config.json", local_dir=self.local_dir, local_files_only=local_files_only)  # nosec
-        )
+        config_path = self.subfolder / "config.json"
+        snapshot_path = self._download([config_path.as_posix()], local_files_only=local_files_only)
+        return self._find_file(snapshot_path / self.subfolder, config_path.name)
 
     def _download_model(self, quantization: str | None, *, local_files_only: bool) -> Path:
-        from huggingface_hub import snapshot_download  # noqa: PLC0415
-
-        files = [file for file in self.model_type._get_model_files(quantization).values() if not _is_lazy_dir(file)]
-        files = [
-            *files,
-            *(file.removeprefix("**/") for file in files if file.startswith("**/")),
+        patterns = self.model_spec.file_patterns(quantization)
+        files = ["config.json", "config.yaml"]
+        for pattern in patterns.values():
+            if isinstance(pattern, str) and pattern.endswith("/*"):
+                continue  # members are fetched one by one
+            if isinstance(pattern, OptionalFile):
+                if local_files_only:
+                    continue
+                pattern = pattern.pattern
+            # a pattern that ends with "/" names a directory of model assets
+            files.append(f"{pattern}**" if pattern.endswith("/") else pattern)
+        files += [
+            str(file_path.with_suffix(suffix))
+            for file in files
+            if (file_path := Path(file)).suffix == ".onnx"
+            for suffix in (".ort", ".onnx?data")
         ]
-        # a value that ends with "/" names a directory of model assets
-        files = [file + "**" if file.endswith("/") else file for file in files]
+        patterns_to_download = [(self.subfolder / file).as_posix() for file in files]
+        if not local_files_only:
+            patterns_to_download.append("README.md")
+        return self._download(patterns_to_download, local_files_only=local_files_only)
+
+    def _download(self, files: list[str], *, local_files_only: bool) -> Path:
+        from huggingface_hub import snapshot_download  # noqa: PLC0415
+        from huggingface_hub.errors import LocalEntryNotFoundError  # noqa: PLC0415
+
+        for file in files:
+            if Path(file).parts.count("**") > 1:
+                msg = f"At most one '**' component is allowed in file pattern: {file}"
+                raise ValueError(msg)
+        # Hub filters require a separate pattern for zero directory levels.
         files = [
-            "config.json",
-            "config.yaml",
             *files,
-            *(str(path.with_suffix(".onnx?data")) for file in files if (path := Path(file)).suffix == ".onnx"),
+            *(file.replace("**/", "") for file in files if "**/" in file),
         ]
 
         assert self.repo_id is not None
-        return Path(
-            snapshot_download(
-                self.repo_id, local_dir=self.local_dir, local_files_only=local_files_only, allow_patterns=files
-            )  # nosec
-        )
+        try:
+            return Path(
+                snapshot_download(
+                    self.repo_id,
+                    revision=self.revision,
+                    local_dir=self.local_dir,
+                    local_files_only=local_files_only,
+                    allow_patterns=files,
+                )
+            )
+        except LocalEntryNotFoundError as e:
+            # Use the same missing-file error for local paths and Hub snapshots.
+            filename = "<missing files in local snapshot>"
+            raise ModelFileNotFoundError(filename, self.repo_id) from e
 
-    def _resolve_model_files(self, path: Path, quantization: str | None) -> dict[str, Path]:
-        files = self.model_type._get_model_files(quantization)
-        if Path(path, "config.json").exists():
-            files |= {"config": "config.json"}
-
-        def find(filename: str) -> Path:
-            if _is_lazy_dir(filename) or filename.endswith("/"):
-                return _find_dir(path, filename)
-
-            files = list(path.glob(filename))
-            if len(files) > 1:
-                raise MoreThanOneModelFileFoundError(filename, path)
-            if len(files) == 0:
-                orig_path = Path(filename)
-                if orig_path.suffix == ".onnx":
-                    files = list(path.glob(str(orig_path.with_suffix(".ort"))))
-                    if len(files) == 1 and files[0].is_file():
-                        return files[0]
-                raise ModelFileNotFoundError(filename, path)
-            if not files[0].is_file():
-                raise ModelFileNotFoundError(filename, path)
+    @staticmethod
+    def _find_file(path: Path, filename: str) -> Path:
+        if filename.endswith("/*"):
+            # members arrive through `fetch`, so a missing directory is normal
+            return path / filename.removesuffix("/*")
+        if filename.endswith("/"):
+            if (path / filename).is_dir():
+                return path / filename
+            raise ModelFileNotFoundError(filename, path)
+        files = [file for file in path.glob(filename) if file.is_file()]
+        if not files and Path(filename).suffix == ".onnx":
+            files = [file for file in path.glob(str(Path(filename).with_suffix(".ort"))) if file.is_file()]
+        if len(files) > 1:
+            raise MoreThanOneModelFileFoundError(filename, path)
+        if files:
             return files[0]
+        raise ModelFileNotFoundError(filename, path)
 
-        return {key: find(filename) for key, filename in files.items()}
+    def _resolve_model_files(self, root: Path, quantization: str | None) -> dict[str, Path]:
+        path = root / self.subfolder
+        files = {}
+        for key, pattern in self.model_spec.file_patterns(quantization).items():
+            if isinstance(pattern, OptionalFile):
+                try:
+                    files[key] = self._find_file(path, pattern.pattern)
+                except ModelFileNotFoundError:
+                    continue
+            else:
+                files[key] = self._find_file(path, pattern)
+        if (config := path / "config.json").is_file():
+            files["config"] = config
+        if (readme := root / "README.md").is_file():
+            files["readme"] = readme
+        return files
 
     def resolve_config(self) -> Path:
-        """Resolve path to model config."""
+        """Locate `config.json` in the selected model directory."""
         try:
             if self.local_dir:
-                config_path = Path(self.local_dir, "config.json")
-                if not config_path.is_file():
-                    raise ModelFileNotFoundError(config_path.name, self.local_dir)
-                return config_path
-
+                return self._find_file(self.local_dir / self.subfolder, "config.json")
             return self._download_config(local_files_only=True)
         except FileNotFoundError:
             if self.offline:
@@ -186,34 +275,39 @@ class Resolver(Generic[T]):
             return self._download_config(local_files_only=False)
 
     def fetch(self, filename: str) -> Path:
-        """Resolve one model file, downloading it if the model repository is remote.
+        """Locate one file of the model, downloading it when online.
 
-        Models with a lazily fetched asset directory call this for a single member,
-        for example `adapters/swh.npz`. A local directory keeps working: the file is
-        returned from it and nothing is downloaded.
+        Models with a directory of assets fetched on demand call this for one member,
+        for example `adapters/swh.npz`.
         """
-        if self.local_dir is not None and (local_path := Path(self.local_dir, filename)).is_file():
-            return local_path
+        if self.local_dir and (path := self.local_dir / self.subfolder / filename).is_file():
+            return path
+        if not self.repo_id:
+            raise ModelFileNotFoundError(filename, self.local_dir or "")
 
-        if self.repo_id is None:
-            assert self.local_dir is not None
-            raise ModelFileNotFoundError(filename, self.local_dir)
-
-        from huggingface_hub import hf_hub_download  # noqa: PLC0415
-
+        member = (self.subfolder / filename).as_posix()
         try:
-            return Path(hf_hub_download(self.repo_id, filename, local_dir=self.local_dir, local_files_only=True))  # nosec
+            return self._find_file(self._download([member], local_files_only=True) / self.subfolder, filename)
         except FileNotFoundError:
             if self.offline:
                 raise
-            return Path(hf_hub_download(self.repo_id, filename, local_dir=self.local_dir))  # nosec
+            return self._find_file(self._download([member], local_files_only=False) / self.subfolder, filename)
 
     def resolve_model(self, *, quantization: str | None = None) -> dict[str, Path]:
-        """Resolve paths to model files."""
+        """Locate the model files, downloading missing files when online.
+
+        Args:
+            quantization: Existing export variant, or `None` to use the default files.
+
+        Returns:
+            Paths keyed by file role, including optional `config` and `readme`.
+
+        """
+        if quantization is None:
+            quantization = self.model_spec.quantization
         try:
-            return self._resolve_model_files(
-                self.local_dir or self._download_model(quantization, local_files_only=True), quantization
-            )
+            root = self.local_dir or self._download_model(quantization, local_files_only=True)
+            return self._resolve_model_files(root, quantization)
         except FileNotFoundError:
             if self.offline:
                 raise

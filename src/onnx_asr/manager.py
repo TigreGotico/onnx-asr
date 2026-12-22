@@ -139,7 +139,8 @@ class Manager:
             return IdentityPreprocessor()
 
         preprocessor: Preprocessor
-        if self.use_numpy_preprocessors:
+        # There is no ONNX graph for the w2vbert features, so they are always NumPy.
+        if self.use_numpy_preprocessors or name == "w2vbert":
             preprocessor = create_numpy_preprocessor(name)
         else:
             use_conv = self.use_conv_preprocessors

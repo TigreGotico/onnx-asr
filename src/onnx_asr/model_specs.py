@@ -5,6 +5,7 @@ from dataclasses import replace
 from typing import Literal, TypeAlias, Unpack
 
 from onnx_asr.models.cohere import CohereTranscribe
+from onnx_asr.models.espnet import EspnetAED, EspnetCtc
 from onnx_asr.models.firered import FireRedVad
 from onnx_asr.models.gigaam import GigaamMultilingualV2Rnnt, GigaamV2Ctc, GigaamV2Rnnt, GigaamV4Ctc, GigaamV4E2eCtc
 from onnx_asr.models.gigaam_vad import GigaamVad
@@ -68,6 +69,8 @@ AsrTypeNames = Literal[
     "wav2vec2-ctc",
     "whisper-ort",
     "whisper",
+    "espnet-ctc",
+    "espnet-aed",
 ]
 """Supported ASR model types."""
 
@@ -94,6 +97,8 @@ AsrTypes: TypeAlias = (
     | NemoConformerRnnt
     | NemoConformerAED
     | SenseVoice
+    | EspnetAED
+    | EspnetCtc
     | TOneCtc
     | Wav2Vec2BertCtc
     | Wav2Vec2Ctc
@@ -265,6 +270,11 @@ _ASR_MODELS: Mapping[str, ModelSpec[AsrTypes]] = {
         ),
     ),
     "sensevoice": ModelSpec(SenseVoice, _file_patterns({"model": "model"}, vocab="vocab.txt", config="config.json")),
+    "espnet-ctc": ModelSpec(EspnetCtc, _file_patterns({"model": "model"}, vocab="vocab.txt", config="config.json")),
+    "espnet-aed": ModelSpec(
+        EspnetAED,
+        _file_patterns({"encoder": "encoder", "decoder": "decoder"}, vocab="vocab.txt", config="config.json"),
+    ),
     "t-one-ctc": _T_ONE_CTC,
     "t-tech/t-one": _T_ONE_CTC,
     "w2v-bert-ctc": ModelSpec(Wav2Vec2BertCtc, _CTC_FILES),

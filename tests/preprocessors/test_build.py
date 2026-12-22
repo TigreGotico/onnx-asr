@@ -119,4 +119,5 @@ def test_fbanks(models_dir: Path) -> None:
             "whisper80",
             "whisper128",
             "seamless",
+            "w2vbert",
         }

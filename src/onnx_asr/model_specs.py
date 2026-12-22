@@ -11,6 +11,7 @@ from onnx_asr.models.gigaam_vad import GigaamVad
 from onnx_asr.models.kaldi import KaldiTransducer
 from onnx_asr.models.marblenet import MarbleNetVad
 from onnx_asr.models.nemo import NemoConformerAED, NemoConformerCtc, NemoConformerRnnt, NemoConformerTdt
+from onnx_asr.models.paraformer import Paraformer
 from onnx_asr.models.pyannote import PyAnnoteVad
 from onnx_asr.models.sensevoice import SenseVoice
 from onnx_asr.models.silero import SileroVad
@@ -68,6 +69,7 @@ AsrTypeNames = Literal[
     "wav2vec2-ctc",
     "whisper-ort",
     "whisper",
+    "paraformer",
 ]
 """Supported ASR model types."""
 
@@ -94,6 +96,7 @@ AsrTypes: TypeAlias = (
     | NemoConformerRnnt
     | NemoConformerAED
     | SenseVoice
+    | Paraformer
     | TOneCtc
     | Wav2Vec2BertCtc
     | Wav2Vec2Ctc
@@ -265,6 +268,7 @@ _ASR_MODELS: Mapping[str, ModelSpec[AsrTypes]] = {
         ),
     ),
     "sensevoice": ModelSpec(SenseVoice, _file_patterns({"model": "model"}, vocab="vocab.txt", config="config.json")),
+    "paraformer": ModelSpec(Paraformer, _file_patterns({"model": "model"}, vocab="vocab.txt", config="config.json")),
     "t-one-ctc": _T_ONE_CTC,
     "t-tech/t-one": _T_ONE_CTC,
     "w2v-bert-ctc": ModelSpec(Wav2Vec2BertCtc, _CTC_FILES),

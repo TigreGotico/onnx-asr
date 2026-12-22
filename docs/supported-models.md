@@ -136,6 +136,7 @@ a slash also work as `model_type`; full Hugging Face repository IDs do not.
 * `nemo-conformer-aed` for NeMo Canary with Transformer decoder
 * `cohere-transcribe-2` for Cohere Transcribe 2 with Transformer decoder
 * `sensevoice` for SenseVoice with CTC decoder
+* `paraformer` for FunASR Paraformer, non-autoregressive SAN-M with a CIF predictor (see [conversion](conversion.md#funasr-paraformer))
 * `t-one-ctc` for T-Tech T-one with CTC decoder
 * `wav2vec2-ctc` for Hugging Face Wav2Vec2 with CTC decoder (see [conversion](conversion.md#hugging-face-wav2vec2-ctc))
 * `w2v-bert-ctc` for a HuggingFace w2v-BERT 2.0 graph that takes fbank `input_features` (see [conversion](conversion.md#huggingface-w2v-bert-20-ctc-pre-built-graphs))

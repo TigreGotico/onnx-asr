@@ -54,6 +54,9 @@ class AsrConfig(TypedDict, total=False):
     max_audio_samples: int
     max_tokens_per_step: int
     max_sequence_length: int
+    decoder_start_token_id: int
+    eos_token_id: int
+    max_position_embeddings: int
     encoder_hidden_size: int
     decoder_layers: int
     decoder_hidden_size: int

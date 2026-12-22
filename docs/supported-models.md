@@ -122,6 +122,9 @@ The Vosk models listed here and T-one are published under [Apache-2.0](https://w
 | [`alphacep/vosk-model-tajik`](https://huggingface.co/alphacep/vosk-model-tajik) | Alpha Cephei Vosk 0.63 | Tajik | **FP32** (default) |
 | [`t-tech/t-one`](https://huggingface.co/t-tech/T-one) | T-Tech T-one | Russian | **Mixed FP16/FP32** (default) |
 
+`onnx-community/moonshine-tiny-ONNX` and `onnx-community/moonshine-base-ONNX` are also available as `moonshine-tiny` and
+`moonshine-base` (English only).
+
 ## Supported model types
 
 Use these architecture identifiers as `model_type` in the export's `config.json`,
@@ -136,6 +139,7 @@ a slash also work as `model_type`; full Hugging Face repository IDs do not.
 * `nemo-conformer-aed` for NeMo Canary with Transformer decoder
 * `cohere-transcribe-2` for Cohere Transcribe 2 with Transformer decoder
 * `sensevoice` for SenseVoice with CTC decoder
+* `moonshine` for Useful Sensors Moonshine, English only, exported with Hugging Face optimum (see [conversion](conversion.md#useful-sensors-moonshine))
 * `t-one-ctc` for T-Tech T-one with CTC decoder
 * `wav2vec2-ctc` for Hugging Face Wav2Vec2 with CTC decoder (see [conversion](conversion.md#hugging-face-wav2vec2-ctc))
 * `w2v-bert-ctc` for a HuggingFace w2v-BERT 2.0 graph that takes fbank `input_features` (see [conversion](conversion.md#huggingface-w2v-bert-20-ctc-pre-built-graphs))

@@ -25,6 +25,7 @@ models = [
     "t-tech/t-one",
     "whisper-base",
     "onnx-community/whisper-tiny",
+    "onnx-community/moonshine-tiny-ONNX",
     "istupakov/canary-180m-flash-onnx",
     "istupakov/sensevoice-small-onnx",
 ]
@@ -35,7 +36,7 @@ def model(request: pytest.FixtureRequest) -> TextResultsAsrAdapter:
     match request.param:
         case "t-tech/t-one" | "OpenVoiceOS/stt_en_quartznet15x5_onnx":
             return onnx_asr.load_model(request.param)
-        case "onnx-community/whisper-tiny":
+        case "onnx-community/whisper-tiny" | "onnx-community/moonshine-tiny-ONNX":
             return onnx_asr.load_model(request.param, quantization="uint8")
         case _:
             return onnx_asr.load_model(request.param, quantization="int8")

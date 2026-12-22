@@ -10,6 +10,7 @@ from onnx_asr.models.gigaam import GigaamMultilingualV2Rnnt, GigaamV2Ctc, Gigaam
 from onnx_asr.models.gigaam_vad import GigaamVad
 from onnx_asr.models.kaldi import KaldiTransducer
 from onnx_asr.models.marblenet import MarbleNetVad
+from onnx_asr.models.moonshine import Moonshine
 from onnx_asr.models.nemo import NemoConformerAED, NemoConformerCtc, NemoConformerRnnt, NemoConformerTdt
 from onnx_asr.models.pyannote import PyAnnoteVad
 from onnx_asr.models.sensevoice import SenseVoice
@@ -50,6 +51,8 @@ AsrNames = Literal[
     "alphacep/vosk-model-tajik",
     "t-tech/t-one",
     "whisper-base",
+    "moonshine-tiny",
+    "moonshine-base",
 ]
 """Supported ASR model names (can be automatically downloaded from the Hugging Face)."""
 
@@ -68,6 +71,7 @@ AsrTypeNames = Literal[
     "wav2vec2-ctc",
     "whisper-ort",
     "whisper",
+    "moonshine",
 ]
 """Supported ASR model types."""
 
@@ -94,6 +98,7 @@ AsrTypes: TypeAlias = (
     | NemoConformerRnnt
     | NemoConformerAED
     | SenseVoice
+    | Moonshine
     | TOneCtc
     | Wav2Vec2BertCtc
     | Wav2Vec2Ctc
@@ -238,6 +243,10 @@ _WHISPER_HF = ModelSpec(
         generation_config=OptionalFile("generation_config.json"),
     ),
 )
+_MOONSHINE = ModelSpec(
+    Moonshine,
+    _file_patterns({"encoder": "**/encoder_model", "decoder": "**/decoder_model_merged"}, tokenizer="tokenizer.json"),
+)
 _ORUKEET = ModelSpec(
     NemoConformerTdt,
     _NEMO_TRANSDUCER_FILES,
@@ -265,6 +274,9 @@ _ASR_MODELS: Mapping[str, ModelSpec[AsrTypes]] = {
         ),
     ),
     "sensevoice": ModelSpec(SenseVoice, _file_patterns({"model": "model"}, vocab="vocab.txt", config="config.json")),
+    "moonshine": _MOONSHINE,
+    "moonshine-tiny": replace(_MOONSHINE, repo_id="onnx-community/moonshine-tiny-ONNX"),
+    "moonshine-base": replace(_MOONSHINE, repo_id="onnx-community/moonshine-base-ONNX"),
     "t-one-ctc": _T_ONE_CTC,
     "t-tech/t-one": _T_ONE_CTC,
     "w2v-bert-ctc": ModelSpec(Wav2Vec2BertCtc, _CTC_FILES),

@@ -6,7 +6,7 @@
         {
             "label": "uv: ruff format",
             "type": "shell",
-            "command": "uv run --extra cpu ruff format",
+            "command": "uv run ruff format",
             "problemMatcher": [],
             "detail": "Format code using Ruff"
         },
@@ -20,14 +20,14 @@
         {
             "label": "uv: ruff check",
             "type": "shell",
-            "command": "uv run --extra cpu ruff check",
+            "command": "uv run ruff check",
             "problemMatcher": [],
             "detail": "Lint with Ruff"
         },
         {
             "label": "uv: mypy",
             "type": "shell",
-            "command": "uv run --extra cpu mypy .",
+            "command": "uv run mypy .",
             "problemMatcher": [],
             "detail": "Check types with mypy"
         },
@@ -50,33 +50,41 @@
             "detail": "Lint and build dist"
         },
         {
-            "label": "uv: mkdocs build",
+            "label": "uv: zensical build",
             "type": "shell",
-            "command": "uv run --only-group docs mkdocs build --clean --strict",
+            "command": "uv run zensical build --clean --strict",
             "problemMatcher": [],
             "group": {
                 "kind": "build",
                 "isDefault": "**/*.md"
             },
-            "detail": "Build docs with mkdocs"
+            "detail": "Build docs with Zensical"
         },
         {
-            "label": "uv: mkdocs serve",
+            "label": "uv: zensical serve",
             "type": "shell",
-            "command": "uv run --only-group docs mkdocs serve",
+            "command": "uv run zensical serve",
             "problemMatcher": [],
-            "detail": "Serve docs with mkdocs"
+            "detail": "Serve docs with Zensical"
         },
         {
-            "label": "uv: pytest",
+            "label": "uv: pytest CPU",
             "type": "shell",
-            "command": "uv run --extra cpu --group test-all pytest --cov",
+            "command": "uv run --exact --extra cpu --group test-all pytest --cov",
             "problemMatcher": [],
             "group": {
                 "kind": "test",
                 "isDefault": true
             },
-            "detail": "Run all tests with pytest"
+            "detail": "Install CPU test dependencies and run all tests with coverage"
+        },
+        {
+            "label": "uv: pytest GPU",
+            "type": "shell",
+            "command": "uv run --exact --extra gpu --group test-all pytest --cov",
+            "problemMatcher": [],
+            "group": "test",
+            "detail": "Install GPU test dependencies and run all tests with coverage"
         },
         {
             "label": "clean",

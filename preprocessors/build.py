@@ -1,19 +1,22 @@
 """Build ONNX and NumPy preprocessors."""
 
 from pathlib import Path
+from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 import onnxscript
 
-from preprocessors import gigaam, kaldi, nemo, resample, seamless, whisper
+from preprocessors import gigaam, kaldi, nemo, resample, seamless, ten, whisper
 
 
-def save_onnx(
-    function: onnxscript.OnnxFunction, filename: Path, version: str, input_size_limit: int = 1024 * 1024
-) -> None:
-    model = onnxscript.ir.from_proto(function.to_model_proto())
+def save_onnx(function: onnxscript.OnnxFunction[..., Any], filename: Path, version: str) -> None:
+    """Optimize and save an ONNX graph with package metadata."""
+    model = onnxscript.ir.from_proto(function.to_model_proto())  # type: ignore[no-untyped-call]
 
-    model = onnxscript.optimizer.optimize(model, input_size_limit=input_size_limit)
+    # Leave large Fourier and resampling kernels for ONNX Runtime to fold at session creation.
+    size_limit = 32 * 1024
+    model = onnxscript.optimizer.optimize(model, input_size_limit=size_limit, output_size_limit=size_limit)
 
     model.producer_name = "OnnxScript"
     model.producer_version = onnxscript.__version__
@@ -24,30 +27,36 @@ def save_onnx(
     onnxscript.ir.save(model, filename)
 
 
-def save_preprocessor_models(preprocessors_dir: Path, version: str) -> None:
-    preprocessors = {
-        "gigaam_v2.onnx": gigaam.GigaamPreprocessorV2,
-        "gigaam_v3.onnx": gigaam.GigaamPreprocessorV3,
-        "kaldi.onnx": kaldi.KaldiPreprocessorFast,
-        "wespeaker.onnx": kaldi.WespeakerPreprocessor,
-        "nemo80.onnx": nemo.NemoPreprocessor80,
-        "nemo128.onnx": nemo.NemoPreprocessor128,
-        "whisper80.onnx": whisper.WhisperPreprocessor80,
-        "whisper128.onnx": whisper.WhisperPreprocessor128,
-        "seamless.onnx": seamless.SeamlessPreprocessor,
-        "gigaam_v2_conv.onnx": gigaam.GigaamPreprocessorV2Conv,
-        "gigaam_v3_conv.onnx": gigaam.GigaamPreprocessorV3Conv,
-        "kaldi_conv.onnx": kaldi.KaldiPreprocessorFastConv,
-        "nemo80_conv.onnx": nemo.NemoPreprocessor80Conv,
-        "nemo128_conv.onnx": nemo.NemoPreprocessor128Conv,
-        "whisper80_conv.onnx": whisper.WhisperPreprocessor80Conv,
-        "whisper128_conv.onnx": whisper.WhisperPreprocessor128Conv,
+def create_preprocessors(*, conv: bool = False) -> dict[str, onnxscript.OnnxFunction[..., Any]]:
+    """Create the supported feature extractors."""
+    return {
+        "gigaam_v2": gigaam.create_preprocessor("v2", conv=conv),
+        "gigaam_v4": gigaam.create_preprocessor("v4", conv=conv),
+        "kaldi_vosk": kaldi.create_preprocessor("kaldi_vosk", conv=conv),
+        "kaldi_hamming": kaldi.create_preprocessor("kaldi_hamming", conv=conv),
+        "kaldi_povey": kaldi.create_preprocessor("kaldi_povey", conv=conv),
+        "nemo64": nemo.create_preprocessor(64, conv=conv),
+        "nemo80": nemo.create_preprocessor(80, conv=conv),
+        "nemo80_vad": nemo.create_preprocessor(80, conv=conv, vad=True),
+        "nemo128": nemo.create_preprocessor(128, conv=conv),
+        "ten": ten.create_preprocessor(conv=conv),
+        "whisper80": whisper.create_preprocessor(80, conv=conv),
+        "whisper128": whisper.create_preprocessor(128, conv=conv),
+        # Its DFT is a MatMul, so it has no Conv variant
+        **({} if conv else {"seamless": seamless.create_preprocessor()}),
     }
-    for filename, model in preprocessors.items():
-        save_onnx(model, preprocessors_dir.joinpath(filename), version)
+
+
+def save_preprocessor_models(preprocessors_dir: Path, version: str) -> None:
+    """Save the supported ONNX feature extractors."""
+    for conv in (False, True):
+        suffix = "_conv" if conv else ""
+        for name, model in create_preprocessors(conv=conv).items():
+            save_onnx(model, preprocessors_dir.joinpath(f"{name}{suffix}.onnx"), version)
 
 
 def save_resampler_models(preprocessors_dir: Path, version: str) -> None:
+    """Save ONNX resamplers for the supported sample rates."""
     for orig_freq in [8_000, 11_025, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000]:
         for new_freq in [8_000, 16_000]:
             if orig_freq != new_freq:
@@ -55,28 +64,29 @@ def save_resampler_models(preprocessors_dir: Path, version: str) -> None:
                     resample.create_resampler(orig_freq, new_freq),
                     preprocessors_dir.joinpath(f"resample_{orig_freq // 1000}_{new_freq // 1000}.onnx"),
                     version,
-                    100,
                 )
 
 
 def save_fbanks(preprocessors_dir: Path) -> None:
-    fbanks = {
+    """Save Mel filterbanks for NumPy preprocessors."""
+    fbanks: dict[str, npt.NDArray[Any]] = {
         "gigaam_v2": gigaam.melscale_fbanks_v2,
-        "gigaam_v3": gigaam.melscale_fbanks_v3,
-        "gigaam_v3_window": gigaam.hann_window_v3,
-        "kaldi": kaldi.kaldi_mel_banks,
-        "wespeaker": kaldi.wespeaker_mel_banks,
+        "gigaam_v4": gigaam.melscale_fbanks_v4,
+        "kaldi_vosk": kaldi.vosk_mel_banks,
+        "kaldi_full_band": kaldi.full_band_mel_banks,
+        "nemo64": nemo.melscale_fbanks64,
         "nemo80": nemo.melscale_fbanks80,
         "nemo128": nemo.melscale_fbanks128,
+        "ten": ten.melscale_fbanks,
         "whisper80": whisper.melscale_fbanks80,
         "whisper128": whisper.melscale_fbanks128,
         "seamless": seamless.seamless_mel_banks_f64,
-        "seamless_window": seamless.seamless_window_f64,
     }
     np.savez_compressed(Path(preprocessors_dir, "fbanks"), allow_pickle=False, **fbanks)
 
 
 def build(preprocessors_dir: Path, version: str) -> None:
+    """Build feature extractors, resamplers and NumPy filterbanks."""
     save_preprocessor_models(preprocessors_dir, version)
     save_resampler_models(preprocessors_dir, version)
     save_fbanks(preprocessors_dir)

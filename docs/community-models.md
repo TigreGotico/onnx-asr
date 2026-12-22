@@ -1,68 +1,78 @@
 # Community Models
 
-The models in [supported model names](usage.md#supported-model-names) are maintained or
-selected by the onnx-asr project. The wider community also publishes compatible models
-on Hugging Face, including fine-tunes for additional languages and alternative
-quantizations.
+This curated list covers public community ONNX exports, including language
+fine-tunes and optimized variants. See also the
+[supported model catalog](supported-models.md#supported-model-names) and
+[models tagged `onnx-asr` on Hugging Face](https://huggingface.co/models?other=onnx-asr&sort=trending).
 
-[Browse all models tagged `onnx-asr`](https://huggingface.co/models?other=onnx-asr&sort=trending)
+Pass the full Hugging Face repository ID to [`load_model()`][onnx_asr.load_model].
+The **ONNX exports** column lists variants that do not require local file
+preparation; any preparation needed is described in **Notes**.
 
-Use the full Hugging Face repository ID to load a community model:
+The review covers model cards, configs, and file layouts only. Model loading
+and inference were not tested, and recognition quality was not evaluated.
+Check the export and upstream licenses before use. For loading issues, see
+[Troubleshooting](troubleshooting.md).
 
-```py
-import onnx_asr
+## Language models and fine-tunes
 
-model = onnx_asr.load_model("xezpeleta/parakeet-tdt-0.6b-v3-basque-onnx-asr")
-print(model.recognize("test.wav"))
-```
+These exports make additional languages or adapted source models available to onnx-asr.
 
-> [!IMPORTANT]
-> This is a curated snapshot inspected on **July 16, 2026**, not an exhaustive registry
-> or compatibility guarantee. The entries below passed metadata and file-layout
-> inspection only: they were not downloaded, executed, benchmarked, or checked for
-> transcription quality. Community models are maintained and supported by their
-> publishers.
+| Model ID | Original model | Languages | ONNX exports | Notes |
+|---|---|---|---|---|
+| [`adalat-ai/koyal-hi-120m-1.0-onnx`](https://huggingface.co/adalat-ai/koyal-hi-120m-1.0-onnx) | [Adalat AI Koyal 120M](https://huggingface.co/adalat-ai/koyal-hi-120m-1.0) (NeMo TDT) | Hindi | **FP32** (default), `fp16`, `int8` | Punctuation and written numerals; CC BY 4.0. |
+| [`adalat-ai/koyal-ml-120m-1.0-onnx`](https://huggingface.co/adalat-ai/koyal-ml-120m-1.0-onnx) | [Adalat AI Koyal 120M](https://huggingface.co/adalat-ai/koyal-ml-120m-1.0) (NeMo TDT) | Malayalam | **FP32** (default), `fp16`, `int8` | Punctuation and written numerals; CC BY 4.0. |
+| [`adalat-ai/koyal-kn-120m-1.0-onnx`](https://huggingface.co/adalat-ai/koyal-kn-120m-1.0-onnx) | [Adalat AI Koyal 120M](https://huggingface.co/adalat-ai/koyal-kn-120m-1.0) (NeMo TDT) | Kannada | **FP32** (default), `fp16`, `int8` | Punctuation and written numerals; CC BY 4.0. |
+| [`adalat-ai/koyal-te-120m-1.0-onnx`](https://huggingface.co/adalat-ai/koyal-te-120m-1.0-onnx) | [Adalat AI Koyal 120M](https://huggingface.co/adalat-ai/koyal-te-120m-1.0) (NeMo TDT) | Telugu | **FP32** (default), `fp16`, `int8` | Punctuation and written numerals; CC BY 4.0. |
+| [`amazake13/Haas-ja-v1.0-onnx`](https://huggingface.co/amazake13/Haas-ja-v1.0-onnx) | [Haas-ja v1.0](https://huggingface.co/third-intelligence/Haas-ja-v1.0) (NeMo TDT) | Japanese | **FP32** (default), `int8` | Unofficial ONNX export. |
+| [`saya6k/stt_kr_conformer_ctc_medium-onnx-int8`](https://huggingface.co/saya6k/stt_kr_conformer_ctc_medium-onnx-int8) | [Korean Conformer CTC Medium](https://huggingface.co/SungBeom/stt_kr_conformer_ctc_medium) (NeMo CTC) | Korean | **INT8** (default) | — |
+| [`xezpeleta/parakeet-tdt-0.6b-v3-basque-onnx-asr`](https://huggingface.co/xezpeleta/parakeet-tdt-0.6b-v3-basque-onnx-asr) | [Basque Parakeet](https://huggingface.co/itzune/parakeet-tdt-0.6b-v3-basque) (NeMo TDT) | Basque | **FP32** (default) | To use the INT8 encoder, prepare a local export with the FP32 decoder. |
+| [`alefiury/parakeet-tdt-0.6b-v3-ptBR-TAGARELA-onnx`](https://huggingface.co/alefiury/parakeet-tdt-0.6b-v3-ptBR-TAGARELA-onnx) | [TAGARELA](https://huggingface.co/alexandreacff/parakeet-tdt-0.6b-v3-ptBR-plus) (NeMo TDT) | Brazilian Portuguese | **FP32** (default), `int8` | — |
+| [`alefiury/parakeet-tdt-tagarela-v2-onnx`](https://huggingface.co/alefiury/parakeet-tdt-tagarela-v2-onnx) | [TAGARELA v2](https://huggingface.co/alexandreacff/parakeet-tdt-tagarela-v2) (NeMo TDT) | Brazilian Portuguese | **FP32** (default), `int8` | — |
+| [`Buttermilk03/parakeet-primeline-onnx`](https://huggingface.co/Buttermilk03/parakeet-primeline-onnx) | [Primeline Parakeet](https://huggingface.co/primeline/parakeet-primeline) (NeMo TDT) | German | **FP32** (default), `int8` | — |
+| [`AlinClaudiu/SpeD-ParakeetRo-110M-onnx`](https://huggingface.co/AlinClaudiu/SpeD-ParakeetRo-110M-onnx) | [SpeD ParakeetRo 110M](https://huggingface.co/gabrielpirlo/SpeD_ParakeetRo_110M_TDT-CTC) (NeMo CTC) | Romanian | **FP32** (default) | CTC branch of the hybrid TDT-CTC model. |
+| [`AigizK/GigaAM-Bashkir-CV25-ONNX`](https://huggingface.co/AigizK/GigaAM-Bashkir-CV25-ONNX) | [GigaAM Bashkir](https://huggingface.co/AigizK/GigaAM-Bashkir-CV25) (GigaAM Multilingual CTC) | Bashkir | **FP32** (default), `int8` | Common Voice fine-tune. |
+| [`Vana-Labs/stt-fastconformer-armenian`](https://huggingface.co/Vana-Labs/stt-fastconformer-armenian) | [Armenian FastConformer](https://huggingface.co/nvidia/stt_hy_fastconformer_hybrid_large_pc) (NeMo RNN-T) | Armenian | **FP32** (default), `int8` | The publisher reports matching NeMo transcripts on three test clips. |
+| [`RobertasTa/lt-ausys`](https://huggingface.co/RobertasTa/lt-ausys) | [Datolabs Upelis](https://huggingface.co/datolabs/upelis-0.6b-lt-v1) (NeMo RNN-T) | Lithuanian | **FP32** (default), `int8` | The Lithuanian prompt is built in; the `int8` export uses an FP32 decoder. |
 
-## Language fine-tunes
+## Optimized exports
 
-These repositories convert distinct upstream fine-tunes rather than copying an existing
-onnx-asr export.
+These exports optimize existing models through reduced precision or changes to
+the ONNX graphs.
 
-| Repository | Owner | Language | Architecture | Upstream model | Precision | License | Verification |
-|---|---|---|---|---|---|---|---|
-| [`xezpeleta/parakeet-tdt-0.6b-v3-basque-onnx-asr`](https://huggingface.co/xezpeleta/parakeet-tdt-0.6b-v3-basque-onnx-asr) | xezpeleta | Basque | NeMo Conformer TDT | [`itzune/parakeet-tdt-0.6b-v3-basque`](https://huggingface.co/itzune/parakeet-tdt-0.6b-v3-basque) | FP32, INT8 encoder | CC-BY-4.0 | Metadata inspected |
-| [`alefiury/parakeet-tdt-0.6b-v3-ptBR-TAGARELA-onnx`](https://huggingface.co/alefiury/parakeet-tdt-0.6b-v3-ptBR-TAGARELA-onnx) | alefiury | Brazilian Portuguese | NeMo Conformer TDT | [`alexandreacff/parakeet-tdt-0.6b-v3-ptBR-plus`](https://huggingface.co/alexandreacff/parakeet-tdt-0.6b-v3-ptBR-plus) | FP32 | CC-BY-4.0 | Metadata inspected |
-| [`Buttermilk03/parakeet-primeline-onnx`](https://huggingface.co/Buttermilk03/parakeet-primeline-onnx) | Buttermilk03 | German | NeMo Conformer TDT | [`primeline/parakeet-primeline`](https://huggingface.co/primeline/parakeet-primeline) | FP32, INT8 | CC-BY-4.0 | Metadata inspected |
-| [`AlinClaudiu/SpeD-ParakeetRo-110M-onnx`](https://huggingface.co/AlinClaudiu/SpeD-ParakeetRo-110M-onnx) | AlinClaudiu | Romanian | NeMo Conformer CTC | [`gabrielpirlo/SpeD_ParakeetRo_110M_TDT-CTC`](https://huggingface.co/gabrielpirlo/SpeD_ParakeetRo_110M_TDT-CTC) | FP32 | Apache-2.0 | Metadata inspected |
-| [`AigizK/GigaAM-Bashkir-CV25-ONNX`](https://huggingface.co/AigizK/GigaAM-Bashkir-CV25-ONNX) | AigizK | Bashkir | GigaAM Multilingual CTC | [`AigizK/GigaAM-Bashkir-CV25`](https://huggingface.co/AigizK/GigaAM-Bashkir-CV25) | FP32, INT8 | MIT | Metadata inspected |
+| Model ID | Original model | Languages | ONNX exports | Notes |
+|---|---|---|---|---|
+| [`grikdotnet/parakeet-tdt-0.6b-fp16`](https://huggingface.co/grikdotnet/parakeet-tdt-0.6b-fp16) | [Parakeet TDT v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) | [25 European languages](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3#description) | `fp16` | FP16 encoder and decoder. |
+| [`Olicorne/parakeet-tdt-0.6b-v3-ultra-onnx`](https://huggingface.co/Olicorne/parakeet-tdt-0.6b-v3-ultra-onnx) | [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra) | [25 European languages](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3#description) | — | FP32, FP16, INT8, and W4A8 files are in separate directories and require local preparation. |
+| [`gvij/parakeet-tdt-0.6b-v3-onnx-static-qdq-pc`](https://huggingface.co/gvij/parakeet-tdt-0.6b-v3-onnx-static-qdq-pc) | [Parakeet TDT v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) | [25 European languages](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3#description) | `int8` | Static per-channel INT8 encoder (QDQ). |
+| [`rhasspy/fluid-speech-pro-onnx-int8`](https://huggingface.co/rhasspy/fluid-speech-pro-onnx-int8) | [Fluid Speech Pro](https://huggingface.co/FluidVoice-Labs/fluid-speech-pro) | [25 European languages](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3#description) | `int8` | Optimized CPU graphs with unchanged weights; requires ONNX Runtime 1.23 or newer. |
 
-## OpenVoiceOS model families
+## Model collections
 
-[OpenVoiceOS](https://huggingface.co/OpenVoiceOS) publishes a large coordinated set of
-conversions. The table uses one representative repository for each family; follow its
-owner link to find other languages and model sizes.
+[OpenVoiceOS](https://huggingface.co/OpenVoiceOS) publishes an
+[ONNX ASR collection](https://huggingface.co/collections/OpenVoiceOS/stt-asr-onnx).
+The table links to subsets by model family. Not every model in the full
+collection uses an architecture supported by onnx-asr.
 
-| Family and representative | Languages | Architecture | Upstream publisher | Precision in representative | License | Verification |
-|---|---|---|---|---|---|---|
-| [AI4Bharat IndicConformer](https://huggingface.co/OpenVoiceOS/ai4bharat-indicconformer-hi-onnx) | Indic languages | NeMo Conformer CTC | [AI4Bharat](https://huggingface.co/ai4bharat) | FP32, INT8 | MIT | Metadata inspected |
-| [IISc Vaani FastConformer](https://huggingface.co/OpenVoiceOS/artpark-iisc-vaani-fastconformer-multi-onnx) | Multilingual and individual Indic languages | NeMo Conformer TDT | [ARTPARK-IISc](https://huggingface.co/ARTPARK-IISc) | FP32, INT8 | MIT | Metadata inspected |
-| [NVIDIA monolingual Conformer](https://huggingface.co/OpenVoiceOS/nvidia-en-conformer-ctc-large-onnx) | Multiple languages | NeMo Conformer CTC/RNN-T | [NVIDIA](https://huggingface.co/nvidia) | FP32, INT8 | CC-BY-4.0 | Metadata inspected |
-| [Localized Parakeet](https://huggingface.co/OpenVoiceOS/yuriyvnv-parakeet-tdt-0.6b-pl-onnx) | Polish, Estonian, Dutch, Slovenian, Portuguese, and others | NeMo Conformer TDT | Community fine-tunes | FP32 | CC-BY-4.0 | Metadata inspected |
-| [Wav2Vec2](https://huggingface.co/OpenVoiceOS/wav2vec2-xlsr-300m-finnish-onnx) | Multiple languages | Wav2Vec2 CTC | Multiple publishers | FP32 | Apache-2.0 | Metadata inspected |
-
-Licenses can differ between repositories in a family. Always check the selected model
-card and its upstream model before redistribution or commercial use.
+| Family | Languages | Architecture | Notes |
+|---|---|---|---|
+| [QuartzNet](https://huggingface.co/models?author=OpenVoiceOS&library=onnx-asr&other=quartznet) / [Jasper](https://huggingface.co/models?author=OpenVoiceOS&library=onnx-asr&other=jasper) | QuartzNet: multiple languages; Jasper: English | NeMo CTC | 64-band preprocessing; requires onnx-asr with QuartzNet/Jasper support. |
+| [AI4Bharat IndicConformer](https://huggingface.co/models?author=OpenVoiceOS&library=onnx-asr&search=indicconformer) | Indic languages | NeMo CTC | The Hindi export includes FP32 and INT8. |
+| [IISc Vaani FastConformer](https://huggingface.co/models?author=OpenVoiceOS&library=onnx-asr&search=vaani) | Multilingual and individual Indic languages | NeMo TDT | The multilingual export includes FP32 and INT8. |
+| [NeMo Conformer family](https://huggingface.co/collections/OpenVoiceOS/stt-asr-onnx-nemo-conformer) | Multiple languages | NeMo CTC/RNN-T/TDT/AED | Includes Conformer, FastConformer, Parakeet, and Canary. |
+| [YuriyVNV's Parakeet fine-tunes](https://huggingface.co/models?author=OpenVoiceOS&library=onnx-asr&search=yuriyvnv-parakeet) | Polish, Estonian, Dutch, Slovenian, Portuguese | NeMo TDT | Language-specific Parakeet exports. |
+| [Wav2Vec2](https://huggingface.co/models?author=OpenVoiceOS&library=onnx-asr&other=wav2vec2-ctc) | Multiple languages | Wav2Vec2 CTC | Language-specific models from several upstream publishers. |
 
 ### One repository, one model per subfolder
 
 [`OpenVoiceOS/onnx-asr-community-w2v-ctc`](https://huggingface.co/OpenVoiceOS/onnx-asr-community-w2v-ctc)
-holds 47 Wav2Vec2-family CTC conversions as subfolders of one repository. Name the
-subfolder after the repository id to load one of them:
+holds 47 Wav2Vec2-family CTC conversions as subfolders of one repository. Pass the
+subfolder to [`load_model()`][onnx_asr.load_model] to load one of them:
 
 ```py
 import onnx_asr
 
-model = onnx_asr.load_model("OpenVoiceOS/onnx-asr-community-w2v-ctc/lgris__bp500-xlsr")
+model = onnx_asr.load_model("OpenVoiceOS/onnx-asr-community-w2v-ctc", subfolder="lgris__bp500-xlsr")
 print(model.recognize("test.wav"))
 ```
 
@@ -121,30 +131,3 @@ is inside the graph; input is 16 kHz mono.
 | `lgris__wav2vec2-xls-r-pt-cv7-from-bp400h` | Portuguese (Brazil) | Wav2Vec2 / XLS-R CTC | [`lgris/wav2vec2-xls-r-pt-cv7-from-bp400h`](https://huggingface.co/lgris/wav2vec2-xls-r-pt-cv7-from-bp400h) | apache-2.0 | 0.155 (FLEURS pt_br test, first 50 clips) |
 | `lgris__wav2vec2_base_10k_8khz_pt_cv7_2` | Portuguese (Brazil) | Wav2Vec2 / XLS-R CTC | [`lgris/wav2vec2_base_10k_8khz_pt_cv7_2`](https://huggingface.co/lgris/wav2vec2_base_10k_8khz_pt_cv7_2) | apache-2.0 | 0.967 (FLEURS pt_br test, first 50 clips) |
 | `lgris__wavlm-large-CORAA-pt-cv7` | Portuguese (Brazil) | WavLM CTC | [`lgris/wavlm-large-CORAA-pt-cv7`](https://huggingface.co/lgris/wavlm-large-CORAA-pt-cv7) | apache-2.0 | not recorded |
-
-
-## Optimized variants
-
-Some community repositories retain an existing model but provide a materially different
-ONNX optimization. These are listed separately from language fine-tunes.
-
-| Repository | Owner | Language | Architecture | Upstream model | Precision or optimization | License | Verification |
-|---|---|---|---|---|---|---|---|
-| [`Olicorne/parakeet-tdt-0.6b-v3-smoothquant-onnx`](https://huggingface.co/Olicorne/parakeet-tdt-0.6b-v3-smoothquant-onnx) | Olicorne | Multilingual | NeMo Conformer TDT | [`istupakov/parakeet-tdt-0.6b-v3-onnx`](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx) | FP32, FP16, SmoothQuant INT8 | CC-BY-4.0 | Metadata inspected |
-| [`gvij/parakeet-tdt-0.6b-v3-onnx-static-qdq-pc`](https://huggingface.co/gvij/parakeet-tdt-0.6b-v3-onnx-static-qdq-pc) | gvij | Multilingual | NeMo Conformer TDT | [`nvidia/parakeet-tdt-0.6b-v3`](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) | Static QDQ per-channel INT8 | CC-BY-4.0 | Metadata inspected |
-
-## Curation criteria
-
-A repository is included when it is public and ungated, declares a model type supported
-by onnx-asr, contains a valid `config.json`, and provides the expected ONNX graphs and
-tokenizer or vocabulary files. It must also identify its purpose, upstream lineage, and
-license.
-
-A different fine-tuned upstream model, language, architecture, or documented
-quantization method is considered meaningful. Unchanged forks, mirrors, re-uploads,
-incomplete repositories, and repositories that differ only by owner are omitted. Large
-coordinated conversion sets are represented as families to keep this page maintainable.
-
-Metadata inspection does not validate ONNX graph integrity or recognition quality. If a
-model fails to load, report the problem to its publisher and see the
-[troubleshooting guide](troubleshooting.md).

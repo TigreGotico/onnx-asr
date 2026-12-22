@@ -3,364 +3,70 @@
 import warnings
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Literal, TypeAlias
+from typing import Any
 
 import onnxruntime as rt
 
-from onnx_asr.adapters import SeAdapter, TextResultsAsrAdapter
-from onnx_asr.asr import Asr, Preprocessor
-from onnx_asr.models.gigaam import GigaamMultilingualCtc, GigaamV2Ctc, GigaamV2Rnnt, GigaamV3E2eCtc, GigaamV3E2eRnnt
-from onnx_asr.models.kaldi import KaldiTransducer
-from onnx_asr.models.nemo import NemoConformerAED, NemoConformerCtc, NemoConformerRnnt, NemoConformerTdt
-from onnx_asr.models.paraformer import Paraformer
-from onnx_asr.models.pyannote import PyAnnoteVad
-from onnx_asr.models.silero import SileroVad
-from onnx_asr.models.tone import TOneCtc
-from onnx_asr.models.wav2vec2 import Wav2Vec2Ctc
-from onnx_asr.models.wespeaker import WespeakerEmbeddings
-from onnx_asr.models.whisper import WhisperHf, WhisperOrt
-from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, get_onnx_providers, update_onnx_providers
-from onnx_asr.preprocessors.numpy_preprocessor import (
-    GigaamPreprocessorNumpy,
-    KaldiPreprocessorNumpy,
-    NemoPreprocessorNumpy,
-    WhisperPreprocessorNumpy,
+from onnx_asr.adapters import TextResultsAsrAdapter, VadAdapter
+from onnx_asr.manager import Manager, PreprocessorRuntimeConfig
+from onnx_asr.model_specs import (
+    AsrNames,
+    AsrTypeNames,
+    VadNames,
+    VadTypeNames,
+    create_asr_resolver,
+    create_vad_resolver,
 )
-from onnx_asr.preprocessors.preprocessor import ConcurrentPreprocessor, IdentityPreprocessor, OnnxPreprocessor
-from onnx_asr.preprocessors.resampler import Resampler
-from onnx_asr.resolver import Resolver
-from onnx_asr.se import SpeakerEmbedding
-from onnx_asr.utils import (
-    ModelNotSupportedError,
-)
-from onnx_asr.vad import Vad
-
-AsrNames = Literal[
-    "gigaam-v2-ctc",
-    "gigaam-v2-rnnt",
-    "gigaam-v3-ctc",
-    "gigaam-v3-rnnt",
-    "gigaam-v3-e2e-ctc",
-    "gigaam-v3-e2e-rnnt",
-    "gigaam-multilingual-ctc",
-    "gigaam-multilingual-large-ctc",
-    "nemo-fastconformer-ru-ctc",
-    "nemo-fastconformer-ru-rnnt",
-    "nemo-parakeet-ctc-0.6b",
-    "nemo-parakeet-rnnt-0.6b",
-    "nemo-parakeet-tdt-0.6b-v2",
-    "nemo-parakeet-tdt-0.6b-v3",
-    "nemo-canary-1b-v2",
-    "alphacep/vosk-model-ru",
-    "alphacep/vosk-model-small-ru",
-    "t-tech/t-one",
-    "whisper-base",
-]
-"""Supported ASR model names (can be automatically downloaded from the Hugging Face)."""
-
-AsrTypeNames = Literal[
-    "kaldi-rnnt",
-    "nemo-conformer-ctc",
-    "nemo-conformer-rnnt",
-    "nemo-conformer-tdt",
-    "nemo-conformer-aed",
-    "paraformer",
-    "t-one-ctc",
-    "vosk",
-    "wav2vec2-ctc",
-    "whisper-ort",
-    "whisper",
-]
-"""Supported ASR model types."""
-
-VadNames = Literal["silero", "onnx-community/pyannote-segmentation-3.0"]
-"""Supported VAD model names (can be automatically downloaded from the Hugging Face)."""
-
-VadTypeNames = Literal["pyannote"]
-"""Supported VAD model types."""
-
-AsrTypes: TypeAlias = (
-    GigaamV2Ctc
-    | GigaamV2Rnnt
-    | KaldiTransducer
-    | NemoConformerCtc
-    | NemoConformerRnnt
-    | NemoConformerAED
-    | Paraformer
-    | TOneCtc
-    | Wav2Vec2Ctc
-    | WhisperHf
-    | WhisperOrt
-)
-
-
-def create_asr_resolver(
-    model: str | None = None, local_dir: str | Path | None = None, *, offline: bool | None = None
-) -> Resolver[AsrTypes]:
-    """Create resolver for ASR models."""
-    model_types: dict[str, type[AsrTypes]] = {
-        "gigaam-v2-ctc": GigaamV2Ctc,
-        "gigaam-v2-rnnt": GigaamV2Rnnt,
-        "gigaam-v3-ctc": GigaamV2Ctc,
-        "gigaam-v3-rnnt": GigaamV2Rnnt,
-        "gigaam-v3-e2e-ctc": GigaamV3E2eCtc,
-        "gigaam-v3-e2e-rnnt": GigaamV3E2eRnnt,
-        "gigaam-multilingual-ctc": GigaamMultilingualCtc,
-        "gigaam-multilingual-large-ctc": GigaamMultilingualCtc,
-        "nemo-fastconformer-ru-ctc": NemoConformerCtc,
-        "nemo-fastconformer-ru-rnnt": NemoConformerRnnt,
-        "nemo-parakeet-ctc-0.6b": NemoConformerCtc,
-        "nemo-parakeet-rnnt-0.6b": NemoConformerRnnt,
-        "nemo-parakeet-tdt-0.6b-v2": NemoConformerTdt,
-        "nemo-parakeet-tdt-0.6b-v3": NemoConformerTdt,
-        "nemo-canary-1b-v2": NemoConformerAED,
-        "whisper-base": WhisperOrt,
-        "kaldi-rnnt": KaldiTransducer,
-        "nemo-conformer-ctc": NemoConformerCtc,
-        "nemo-conformer-rnnt": NemoConformerRnnt,
-        "nemo-conformer-tdt": NemoConformerTdt,
-        "nemo-conformer-aed": NemoConformerAED,
-        "paraformer": Paraformer,
-        "t-one-ctc": TOneCtc,
-        "vosk": KaldiTransducer,
-        "wav2vec2-ctc": Wav2Vec2Ctc,
-        "whisper-ort": WhisperOrt,
-        "whisper": WhisperHf,
-        "alphacep/vosk-model-ru": KaldiTransducer,
-        "alphacep/vosk-model-small-ru": KaldiTransducer,
-        "t-tech/t-one": TOneCtc,
-    }
-    return Resolver(model_types, model, local_dir, offline=offline)
-
-
-VadTypes: TypeAlias = SileroVad | PyAnnoteVad
-
-
-def create_vad_resolver(
-    model: str | None = None, local_dir: str | Path | None = None, *, offline: bool | None = None
-) -> Resolver[VadTypes]:
-    """Create resolver for VAD models."""
-    model_types: dict[str, type[VadTypes]] = {
-        "silero": SileroVad,
-        "pyannote": PyAnnoteVad,
-    }
-    return Resolver(model_types, model, local_dir, offline=offline)
-
-
-def create_se_resolver(
-    model: str | None = None, local_dir: str | Path | None = None, *, offline: bool | None = None
-) -> Resolver[WespeakerEmbeddings]:
-    """Create resolver for SE models."""
-    return Resolver(WespeakerEmbeddings, model, local_dir, offline=offline)
-
-
-class PreprocessorRuntimeConfig(OnnxSessionOptions, total=False):
-    """Preprocessor runtime config."""
-
-    max_concurrent_workers: int | None
-    """Max parallel preprocessing threads (None - auto, 1 - without parallel processing)."""
-
-    use_numpy_preprocessors: bool | None
-    """Use NumPy preprocessors backend instead of ONNX."""
-
-    use_conv_preprocessors: bool | None
-    """Use Conv-based STFT in ONNX preprocessors.
-
-    op.STFT has no kernel in the CUDA execution provider (the STFT node falls
-    back to CPU with host/device copies around it). The Conv-based graph runs
-    natively on every provider.
-    None - auto (enabled when a CUDA execution provider is used).
-    """
-
-
-class Manager:
-    """Manager for models creation."""
-
-    def __init__(
-        self,
-        sess_options: rt.SessionOptions | None = None,
-        providers: Sequence[str | Provider | tuple[str | Provider, dict[Any, Any]]] | None = None,
-        provider_options: Sequence[dict[Any, Any]] | None = None,
-        preprocessor_config: PreprocessorRuntimeConfig | None = None,
-        resampler_config: OnnxSessionOptions | None = None,
-    ) -> None:
-        """Create model manager."""
-        default_providers: list[str] = rt.get_available_providers()
-        if default_providers[0] == "AzureExecutionProvider":
-            default_providers.pop(0)
-
-        self.default_onnx_config: OnnxSessionOptions = {
-            "sess_options": sess_options,
-            "providers": providers or default_providers,
-            "provider_options": provider_options,
-        }
-
-        if preprocessor_config is None:
-            preprocessor_config = {}
-
-        self.preprocessor_max_workers = preprocessor_config.pop("max_concurrent_workers", 1)
-        self.use_numpy_preprocessors = preprocessor_config.pop("use_numpy_preprocessors", None)
-        self.use_conv_preprocessors = preprocessor_config.pop("use_conv_preprocessors", None)
-
-        self.preprocessor_config = preprocessor_config or update_onnx_providers(
-            self.default_onnx_config,
-            new_options={"TensorrtExecutionProvider": {"trt_fp16_enable": False}},
-        )
-
-        providers = get_onnx_providers(self.preprocessor_config)
-        if self.use_numpy_preprocessors is None:
-            self.use_numpy_preprocessors = not providers or providers[0] == "CPUExecutionProvider"
-        if self.use_conv_preprocessors is None:
-            self.use_conv_preprocessors = self.use_numpy_preprocessors is False and (
-                not providers or providers[0] not in TensorRtOptions.get_provider_names()
-            )
-
-        if resampler_config is None:
-            resampler_config = update_onnx_providers(
-                self.default_onnx_config, excluded_providers=Resampler._get_excluded_providers()
-            )
-        self.resampler_config = resampler_config
-
-    def _create_preprocessor(self, name: str) -> Preprocessor:
-        if name == "identity":
-            return IdentityPreprocessor()
-
-        preprocessor: Preprocessor
-        if self.use_numpy_preprocessors:
-            if name.startswith("gigaam"):
-                preprocessor = GigaamPreprocessorNumpy(name)
-            elif name in ("kaldi", "wespeaker"):
-                preprocessor = KaldiPreprocessorNumpy(name)
-            elif name.startswith("nemo"):
-                preprocessor = NemoPreprocessorNumpy(name)
-            elif name.startswith("whisper"):
-                preprocessor = WhisperPreprocessorNumpy(name)
-            else:
-                raise ModelNotSupportedError(name)
-        elif self.use_conv_preprocessors and name != "wespeaker":
-            preprocessor = OnnxPreprocessor(f"{name}_conv", self.preprocessor_config)
-        else:
-            preprocessor = OnnxPreprocessor(name, self.preprocessor_config)
-
-        if self.preprocessor_max_workers == 1:
-            return preprocessor
-        return ConcurrentPreprocessor(preprocessor, self.preprocessor_max_workers)
-
-    def _create_resampler(self, sample_rate: Literal[8000, 16000]) -> Resampler:
-        return Resampler(sample_rate, self.resampler_config)
-
-    def _create_asr_adapter(self, asr: Asr) -> TextResultsAsrAdapter:
-        return TextResultsAsrAdapter(asr, self._create_resampler(asr._get_sample_rate()))
-
-    def _create_se_adapter(self, se: SpeakerEmbedding) -> SeAdapter:
-        return SeAdapter(se, self._create_resampler(se._get_sample_rate()))
-
-    def create_asr(
-        self,
-        model: str | AsrNames | AsrTypeNames | None = None,
-        local_dir: str | Path | None = None,
-        *,
-        quantization: str | None = None,
-        offline: bool | None = None,
-        config: OnnxSessionOptions | None = None,
-    ) -> TextResultsAsrAdapter:
-        """Create ASR model."""
-        resolver = create_asr_resolver(model, local_dir, offline=offline)
-        if config is None:
-            config = update_onnx_providers(
-                self.default_onnx_config, excluded_providers=resolver.model_type._get_excluded_providers()
-            )
-        return self._create_asr_adapter(
-            resolver.model_type(resolver.resolve_model(quantization=quantization), self._create_preprocessor, config)
-        )
-
-    def create_vad(
-        self,
-        model: str | VadNames | VadTypeNames | None = None,
-        local_dir: str | Path | None = None,
-        *,
-        quantization: str | None = None,
-        offline: bool | None = None,
-        config: OnnxSessionOptions | None = None,
-    ) -> Vad:
-        """Create VAD model."""
-        resolver = create_vad_resolver(model, local_dir, offline=offline)
-        if config is None:
-            config = update_onnx_providers(
-                self.default_onnx_config, excluded_providers=resolver.model_type._get_excluded_providers()
-            )
-        return resolver.model_type(resolver.resolve_model(quantization=quantization), config)
-
-    def create_se(
-        self,
-        model: str | None = None,
-        local_dir: str | Path | None = None,
-        *,
-        quantization: str | None = None,
-        offline: bool | None = None,
-        config: OnnxSessionOptions | None = None,
-    ) -> SeAdapter:
-        """Create SE model."""
-        resolver = create_se_resolver(model, local_dir, offline=offline)
-        if config is None:
-            config = update_onnx_providers(
-                self.default_onnx_config, excluded_providers=resolver.model_type._get_excluded_providers()
-            )
-        return self._create_se_adapter(
-            resolver.model_type(resolver.resolve_model(quantization=quantization), self._create_preprocessor, config)
-        )
+from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtProfile
 
 
 def load_model(
-    model: str | AsrNames | AsrTypeNames,
+    model: str | AsrNames | AsrTypeNames | None = None,
     path: str | Path | None = None,
     *,
+    repo_id: str | None = None,
+    revision: str | None = None,
+    subfolder: str | None = None,
     quantization: str | None = None,
     sess_options: rt.SessionOptions | None = None,
     providers: Sequence[str | Provider | tuple[str | Provider, dict[Any, Any]]] | None = None,
     provider_options: Sequence[dict[Any, Any]] | None = None,
-    cpu_preprocessing: bool | None = None,
+    tensorrt_profile: TensorRtProfile | None = None,
     asr_config: OnnxSessionOptions | None = None,
+    decoder_config: OnnxSessionOptions | None = None,
     preprocessor_config: PreprocessorRuntimeConfig | None = None,
     resampler_config: OnnxSessionOptions | None = None,
+    cpu_preprocessing: bool | None = None,
 ) -> TextResultsAsrAdapter:
     """Load ASR model.
 
     Args:
-        model: Model name or type (download from Hugging Face supported if full model name is provided):
-
-                GigaAM v2 (`gigaam-v2-ctc` | `gigaam-v2-rnnt`)
-                GigaAM v3 (`gigaam-v3-ctc` | `gigaam-v3-rnnt` |
-                           `gigaam-v3-e2e-ctc` | `gigaam-v3-e2e-rnnt`)
-                GigaAM Multilingual (`gigaam-multilingual-ctc` | `gigaam-multilingual-large-ctc`)
-                Kaldi Transducer (`kaldi-rnnt`)
-                NeMo Conformer (`nemo-conformer-ctc` | `nemo-conformer-rnnt` | `nemo-conformer-tdt` |
-                                `nemo-conformer-aed`)
-                NeMo FastConformer Hybrid Large Ru P&C (`nemo-fastconformer-ru-ctc` |
-                                                        `nemo-fastconformer-ru-rnnt`)
-                NeMo Parakeet 0.6B En (`nemo-parakeet-ctc-0.6b` | `nemo-parakeet-rnnt-0.6b` |
-                                       `nemo-parakeet-tdt-0.6b-v2`)
-                NeMo Parakeet 0.6B Multilingual (`nemo-parakeet-tdt-0.6b-v3`)
-                NeMo Canary (`nemo-canary-1b-v2`)
-                Paraformer, FunASR non-autoregressive SAN-M + CIF (`paraformer`)
-                T-One (`t-one-ctc` | `t-tech/t-one`)
-                Vosk (`vosk` | `alphacep/vosk-model-ru` | `alphacep/vosk-model-small-ru`)
-                Wav2Vec2 CTC (`wav2vec2-ctc`)
-                Whisper Base exported with onnxruntime (`whisper-ort` | `whisper-base-ort`)
-                Whisper from onnx-community (`whisper` | `onnx-community/whisper-large-v3-turbo` |
-                                             `onnx-community/*whisper*`)
-        path: Path to directory with model files.
-        quantization: Model quantization (`None` | `int8` | ... ).
-        sess_options: Default SessionOptions for onnxruntime.
-        providers: Default providers for onnxruntime.
-        provider_options: Default provider_options for onnxruntime.
+        model: Model name, model type, Hugging Face repository ID, or local directory
+            starting with `./`. The model type is read from `config.json` when
+            `model` is a local directory, an unregistered repository ID, or `None`.
+            See [supported model names](https://istupakov.github.io/onnx-asr/supported-models/#supported-model-names)
+            and [model types](https://istupakov.github.io/onnx-asr/supported-models/#supported-model-types).
+        path: Local directory or download destination. Omit when `model` is a local path.
+        repo_id: Hugging Face repository ID. Overrides the default repository for the model.
+        revision: Hugging Face branch, tag, or commit hash. Ignored for local files.
+        subfolder: Exact relative directory within the repository or local directory.
+            `None` uses the default subfolder, and `""` selects the root.
+        quantization: Export variant (e.g. `int8` or `fp16`). `None` uses the default variant.
+        sess_options: Default ONNX Runtime session options.
+        providers: Execution providers in priority order. If omitted, use
+            the providers selected in `sess_options` or the ONNX Runtime default (CPU).
+        provider_options: One options dictionary per provider, in the same order.
+            When supplied, `providers` must contain names only. Ignored without providers.
+        tensorrt_profile: TensorRT shape overrides for this load. A profile in a component's
+            session options takes precedence.
+        asr_config: Session options for the ASR model only, replacing the default model session options.
+        decoder_config: ONNX Runtime session options for decoding. Omit to use the ASR model settings.
+        preprocessor_config: Preprocessor ONNX options and runtime settings.
+        resampler_config: ONNX options for resampling.
         cpu_preprocessing: Deprecated and ignored, use `preprocessor_config` and `resampler_config` instead.
-        asr_config: ASR ONNX config.
-        preprocessor_config: Preprocessor ONNX and concurrency config.
-        resampler_config: Resampler ONNX config.
 
     Returns:
-        ASR model class.
+        ASR adapter.
 
     Raises:
         utils.ModelLoadingError: Model loading error (onnx-asr specific).
@@ -368,50 +74,81 @@ def load_model(
     """
     if cpu_preprocessing is not None:
         warnings.warn(
-            "The cpu_preprocessing argument is deprecated and ignored (use preprocessor_config and resampler_config).",
+            "onnx-asr: The cpu_preprocessing argument is deprecated and ignored "
+            "(use preprocessor_config and resampler_config).",
             stacklevel=2,
         )
 
-    manager = Manager(sess_options, providers, provider_options, preprocessor_config, resampler_config)
-    return manager.create_asr(model, path, quantization=quantization, config=asr_config)
+    manager = Manager(
+        onnx_config={
+            "sess_options": sess_options,
+            "providers": providers,
+            "provider_options": provider_options,
+            "tensorrt_profile": tensorrt_profile,
+        },
+        preprocessor_config=preprocessor_config,
+        resampler_config=resampler_config,
+    )
+    resolver = create_asr_resolver(model, local_dir=path, repo_id=repo_id, revision=revision, subfolder=subfolder)
+    return manager.create_asr(resolver, quantization=quantization, config=asr_config, decoder_config=decoder_config)
 
 
 def load_vad(
-    model: str | VadNames | VadTypeNames = "silero",
+    model: str | VadNames | VadTypeNames | None = None,
     path: str | Path | None = None,
     *,
+    repo_id: str | None = None,
+    revision: str | None = None,
+    subfolder: str | None = None,
     quantization: str | None = None,
     sess_options: rt.SessionOptions | None = None,
     providers: Sequence[str | Provider | tuple[str | Provider, dict[Any, Any]]] | None = None,
     provider_options: Sequence[dict[Any, Any]] | None = None,
-) -> Vad:
+    tensorrt_profile: TensorRtProfile | None = None,
+    vad_config: OnnxSessionOptions | None = None,
+    preprocessor_config: PreprocessorRuntimeConfig | None = None,
+    resampler_config: OnnxSessionOptions | None = None,
+) -> VadAdapter:
     """Load VAD model.
 
     Args:
-        model: VAD model name or type (download from Hugging Face supported if full model name is provided).
-        path: Path to directory with model files.
-        quantization: Model quantization (`None` | `int8` | ... ).
-        sess_options: Optional SessionOptions for onnxruntime.
-        providers: Optional providers for onnxruntime.
-        provider_options: Optional provider_options for onnxruntime.
+        model: Model name, model type, Hugging Face repository ID, or local directory
+            starting with `./`. The model type is read from `config.json` when
+            `model` is a local directory, an unregistered repository ID, or `None`.
+            See [supported VAD names and types](https://istupakov.github.io/onnx-asr/supported-models/#supported-vad-names).
+        path: Local directory or download destination. Omit when `model` is a local path.
+        repo_id: Hugging Face repository ID. Overrides the default repository for the model.
+        revision: Hugging Face branch, tag, or commit hash. Ignored for local files.
+        subfolder: Exact relative directory within the repository or local directory.
+            `None` uses the default subfolder, and `""` selects the root.
+        quantization: Export variant (e.g. `int8` or `fp16`). `None` uses the default variant.
+        sess_options: Default ONNX Runtime session options.
+        providers: Execution providers in priority order. If omitted, use
+            the providers selected in `sess_options` or the ONNX Runtime default (CPU).
+        provider_options: One options dictionary per provider, in the same order.
+            When supplied, `providers` must contain names only. Ignored without providers.
+        tensorrt_profile: TensorRT shape overrides for this load. A profile in a component's
+            session options takes precedence.
+        vad_config: Session options for the VAD model only, replacing the default model session options.
+        preprocessor_config: Preprocessor ONNX options and runtime settings.
+        resampler_config: ONNX options for resampling.
 
     Returns:
-        VAD model class.
+        VAD adapter.
 
     Raises:
         utils.ModelLoadingError: Model loading error (onnx-asr specific).
 
     """
-    manager = Manager()
-    config: OnnxSessionOptions = {
-        "sess_options": sess_options,
-        "providers": providers,
-        "provider_options": provider_options,
-    }
-
-    return manager.create_vad(
-        model,
-        path,
-        quantization=quantization,
-        config=config if any(value is not None for value in config.values()) else None,
+    manager = Manager(
+        onnx_config={
+            "sess_options": sess_options,
+            "providers": providers,
+            "provider_options": provider_options,
+            "tensorrt_profile": tensorrt_profile,
+        },
+        preprocessor_config=preprocessor_config,
+        resampler_config=resampler_config,
     )
+    resolver = create_vad_resolver(model, local_dir=path, repo_id=repo_id, revision=revision, subfolder=subfolder)
+    return manager.create_vad(resolver, quantization=quantization, config=vad_config)

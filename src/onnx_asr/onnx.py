@@ -1,6 +1,8 @@
 """Helpers for ONNX."""
 
 from collections.abc import Callable, Sequence
+from inspect import signature
+from pathlib import Path
 from typing import Any, ClassVar, Literal, TypeAlias, TypedDict
 
 import onnxruntime as rt
@@ -8,59 +10,118 @@ import onnxruntime as rt
 Provider: TypeAlias = Literal[
     "CPUExecutionProvider",
     "CUDAExecutionProvider",
-    "CoreMLExecutionProvider",
     "TensorrtExecutionProvider",
-    "NvTensorRtRtxExecutionProvider",
+    "NvTensorRTRTXExecutionProvider",
+    "CoreMLExecutionProvider",
+    "MLXExecutionProvider",
     "DmlExecutionProvider",
     "WebGpuExecutionProvider",
 ]
-"""ONNX Runtime provider names."""
+"""Common ONNX Runtime provider names. Session settings also accept other names as strings."""
+
+
+class TensorRtProfileShape(TypedDict, total=False):
+    """Audio input dimensions at one point of a TensorRT profile."""
+
+    batch: int
+    """Number of recordings in the batch."""
+    waveform_len_ms: int
+    """Duration of each waveform in milliseconds."""
+
+
+class TensorRtProfile(TypedDict, total=False):
+    """Overrides for the default TensorRT shape profile."""
+
+    min: TensorRtProfileShape
+    """Smallest input dimensions supported by the profile."""
+    opt: TensorRtProfileShape
+    """Input dimensions TensorRT optimizes for."""
+    max: TensorRtProfileShape
+    """Largest input dimensions supported by the profile."""
 
 
 class OnnxSessionOptions(TypedDict, total=False):
-    """Options for onnxruntime InferenceSession."""
+    """Options for creating an ONNX Runtime session."""
 
     sess_options: rt.SessionOptions | None
     """ONNX Session options."""
     providers: Sequence[str | Provider | tuple[str | Provider, dict[Any, Any]]] | None
     """ONNX providers."""
     provider_options: Sequence[dict[Any, Any]] | None
-    """ONNX provider options."""
+    """One options dictionary per provider, in the same order. Requires a list of provider names."""
+    tensorrt_profile: TensorRtProfile | None
+    """Overrides for the global TensorRT shape defaults. None supplies no override."""
 
 
 class TensorRtOptions:
-    """Options for onnxruntime TensorRT providers."""
+    """Mutable, process-wide defaults for generated TensorRT shape profiles."""
 
-    profile_min_shapes: ClassVar[dict[str, int]] = {"batch": 1, "waveform_len_ms": 50}
+    profile_min_shapes: ClassVar[dict[str, int]] = {"batch": 1, "waveform_len_ms": 10}
     """Minimal value for model input shapes."""
-    profile_max_shapes: ClassVar[dict[str, int]] = {"batch": 16, "waveform_len_ms": 30_000}
+    profile_max_shapes: ClassVar[dict[str, int]] = {"batch": 4, "waveform_len_ms": 30_000}
     """Maximal value for model input shapes."""
     profile_opt_shapes: ClassVar[dict[str, int]] = {"batch": 1, "waveform_len_ms": 20_000}
     """Optimal value for model input shapes."""
 
     @classmethod
-    def _generate_profile(cls, prefix: str, transform_shapes: Callable[..., str]) -> dict[str, str]:
-        return {
-            f"{prefix}_min_shapes": transform_shapes(**cls.profile_min_shapes),
-            f"{prefix}_max_shapes": transform_shapes(**cls.profile_max_shapes),
-            f"{prefix}_opt_shapes": transform_shapes(**cls.profile_opt_shapes),
-        }
+    def add_profile(
+        cls,
+        onnx_options: OnnxSessionOptions,
+        transform_shapes: Callable[..., str],
+        *,
+        profile: TensorRtProfile | None = None,
+        waveform_samples: tuple[int, int] | None = None,
+    ) -> OnnxSessionOptions:
+        """Generate graph-specific shape options for the selected TensorRT providers.
 
-    @classmethod
-    def add_profile(cls, onnx_options: OnnxSessionOptions, transform_shapes: Callable[..., str]) -> OnnxSessionOptions:
-        """Add TensorRT profile options."""
+        Unspecified profile fields use the current global defaults, or the
+        given 16 kHz waveform range for durations. Transforms may request the
+        profile point (min, opt, max) with a named point parameter.
+        Explicit provider options take precedence over generated shape options.
+        """
+        if not set(get_onnx_providers(onnx_options)).intersection(cls.get_provider_names()):
+            return onnx_options
+
+        overrides = profile if profile is not None else {}
+        dimensions = {
+            "min": {**cls.profile_min_shapes, **overrides.get("min", {})},
+            "opt": {**cls.profile_opt_shapes, **overrides.get("opt", {})},
+            "max": {**cls.profile_max_shapes, **overrides.get("max", {})},
+        }
+        prefixes = {"TensorrtExecutionProvider": "trt", "NvTensorRTRTXExecutionProvider": "nv"}
+        if waveform_samples is not None:
+            min_ms, max_ms = (samples // 16 for samples in waveform_samples)
+            max_override = overrides.get("max", {}).get("waveform_len_ms", max_ms)
+            if min_ms < max_ms and max_override < max_ms:
+                providers = _merge_onnx_provider_options(onnx_options)
+                if any(
+                    provider in providers and f"{prefix}_profile_max_shapes" not in providers[provider]
+                    for provider, prefix in prefixes.items()
+                ):
+                    msg = f"TensorRT profile max waveform_len_ms must cover the {max_ms} ms VAD input."
+                    raise ValueError(msg)
+            min_ms = min(max_ms, max(min_ms, overrides.get("min", {}).get("waveform_len_ms", min_ms)))
+            opt_ms = min(max_ms, max(min_ms, overrides.get("opt", {}).get("waveform_len_ms", max_ms)))
+            for point, duration in (("min", min_ms), ("opt", opt_ms), ("max", max_ms)):
+                dimensions[point]["waveform_len_ms"] = duration
+
+        with_point = "point" in signature(transform_shapes).parameters
+        shapes = {
+            point: transform_shapes(point=point, **dims) if with_point else transform_shapes(**dims)
+            for point, dims in dimensions.items()
+        }
         return update_onnx_providers(
             onnx_options,
             default_options={
-                "TensorrtExecutionProvider": cls._generate_profile("trt_profile", transform_shapes),
-                "NvTensorRtRtxExecutionProvider": cls._generate_profile("nv_profile", transform_shapes),
+                provider: {f"{prefix}_profile_{point}_shapes": shape for point, shape in shapes.items()}
+                for provider, prefix in prefixes.items()
             },
         )
 
     @staticmethod
-    def get_provider_names() -> list[str]:
+    def get_provider_names() -> list[Provider]:
         """Get TensorRT provider names."""
-        return ["TensorrtExecutionProvider", "NvTensorRtRtxExecutionProvider"]
+        return ["TensorrtExecutionProvider", "NvTensorRTRTXExecutionProvider"]
 
     @staticmethod
     def is_low_precision(onnx_options: OnnxSessionOptions) -> bool:
@@ -97,11 +158,15 @@ def _merge_onnx_provider_options(onnx_options: OnnxSessionOptions) -> dict[str, 
 def update_onnx_providers(
     onnx_options: OnnxSessionOptions,
     *,
-    default_options: dict[str, dict[Any, Any]] | None = None,
-    new_options: dict[str, dict[Any, Any]] | None = None,
-    excluded_providers: list[str] | None = None,
+    default_options: dict[str | Provider, dict[Any, Any]] | None = None,
+    new_options: dict[str | Provider, dict[Any, Any]] | None = None,
+    excluded_providers: Sequence[str | Provider] | None = None,
 ) -> OnnxSessionOptions:
-    """Update onnxruntime providers."""
+    """Update or exclude providers from the existing list without adding providers.
+
+    For each retained provider, explicit options override `default_options`,
+    and `new_options` override both.
+    """
     providers_dict = _merge_onnx_provider_options(onnx_options)
     if not providers_dict:
         return onnx_options
@@ -122,8 +187,29 @@ def get_onnx_providers(onnx_options: OnnxSessionOptions) -> list[str]:
     return list(_merge_onnx_provider_options(onnx_options).keys())
 
 
+def create_onnx_session(
+    model: str | Path | bytes,
+    onnx_options: OnnxSessionOptions,
+    *,
+    transform_shapes: Callable[..., str] | None = None,
+    waveform_samples: tuple[int, int] | None = None,
+) -> rt.InferenceSession:
+    """Create a session using only ONNX Runtime options and graph-specific shapes."""
+    options = onnx_options.copy()
+    profile = options.pop("tensorrt_profile", None)
+    if transform_shapes is not None:
+        options = TensorRtOptions.add_profile(
+            options, transform_shapes, profile=profile, waveform_samples=waveform_samples
+        )
+    return rt.InferenceSession(model, **options)
+
+
 def get_onnx_device(session: rt.InferenceSession) -> tuple[str, int]:
     """Get onnxruntime device type and id from session."""
+    if hasattr(session, "get_output_memory_infos"):
+        info = session.get_output_memory_infos()[0]
+        return info.name.lower(), info.device_id
+
     provider = session.get_providers()[0]
     match provider:
         case "CUDAExecutionProvider" | "ROCMExecutionProvider":
@@ -131,6 +217,6 @@ def get_onnx_device(session: rt.InferenceSession) -> tuple[str, int]:
         case "DmlExecutionProvider":
             device_type = "dml"
         case _:
-            device_type = "cpu"
+            return "cpu", 0
 
     return device_type, int(session.get_provider_options()[provider].get("device_id", 0))

@@ -77,6 +77,7 @@ The package supports the following modern ASR model architectures. See [supporte
 * Kaldi Icefall Zipformer (with a stateless RNN-T decoder), including Alpha Cephei Vosk 0.52+
 * T-Tech T-one (with a CTC decoder; streaming is not yet supported)
 * Hugging Face Wav2Vec2 / XLS-R (with a CTC decoder)
+* Speech-LLM: audio encoder + projector + causal LM with a KV cache (for example Qwen3-ASR)
 * OpenAI Whisper, including Lite Whisper and CrisperWhisper
 
 The package provides model-specific audio preprocessing and greedy decoding alongside ONNX inference.

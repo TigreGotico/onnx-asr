@@ -1,14 +1,15 @@
 """Kaldi model implementations."""
 
 from collections.abc import Callable
+from functools import cached_property
 from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
-import onnxruntime as rt
 
-from onnx_asr.asr import Preprocessor, _AsrWithTransducerDecoding
-from onnx_asr.onnx import OnnxSessionOptions, TensorRtOptions
+from onnx_asr.asr import _AsrWithTransducerDecoding, _concat_batch
+from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, create_onnx_session
+from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.utils import is_float32_array, is_int64_array
 
 _STATE_TYPE = dict[tuple[int, ...], npt.NDArray[np.float32]]
@@ -24,32 +25,30 @@ class KaldiTransducer(_AsrWithTransducerDecoding[_STATE_TYPE]):
         model_files: dict[str, Path],
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
+        decoder_config: OnnxSessionOptions | None = None,
     ):
-        super().__init__(model_files, preprocessor_factory, onnx_options)
-        self._encoder = rt.InferenceSession(
-            model_files["encoder"], **TensorRtOptions.add_profile(onnx_options, self._encoder_shapes)
-        )
-        self._decoder = rt.InferenceSession(model_files["decoder"], **onnx_options)
-        self._joiner = rt.InferenceSession(model_files["joiner"], **onnx_options)
+        super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
+        self._encoder = create_onnx_session(model_files["encoder"], onnx_options, transform_shapes=self._encoder_shapes)
+        self._decoder = create_onnx_session(model_files["decoder"], self.decoder_config)
+        self._joiner = create_onnx_session(model_files["joiner"], self.decoder_config)
 
     @staticmethod
-    def _get_excluded_providers() -> list[str]:
+    def _get_excluded_providers() -> list[Provider]:
         return TensorRtOptions.get_provider_names()
-
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        suffix = "?" + quantization if quantization else ""
-        return {
-            "encoder": f"*/encoder{suffix}.onnx",
-            "decoder": f"*/decoder{suffix}.onnx",
-            "joiner": f"*/joiner{suffix}.onnx",
-            "vocab": "*/tokens.txt",
-        }
 
     @property
     def _preprocessor_name(self) -> str:
         assert self.config.get("features_size", 80) == 80
-        return "kaldi"
+        return "kaldi_vosk"
+
+    @cached_property
+    def _max_audio_samples(self) -> int | None:
+        if (limit := super()._max_audio_samples) is not None:
+            return limit
+
+        # Vosk Small RU 0.52 has a fixed positional table for up to 2008 input frames.
+        metadata = self._encoder.get_modelmeta().custom_metadata_map
+        return 321_359 if metadata.get("model_type") == "zipformer" else None
 
     @property
     def _subsampling_factor(self) -> int:
@@ -63,7 +62,7 @@ class KaldiTransducer(_AsrWithTransducerDecoding[_STATE_TYPE]):
         return "x:{batch}x{len}x80,x_lens:{batch}".format(len=waveform_len_ms // 10, **kwargs)
 
     def _encode(
-        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64]
+        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
         encoder_out, encoder_out_lens = self._encoder.run(
             ["encoder_out", "encoder_out_lens"], {"x": features, "x_lens": features_lens}
@@ -76,16 +75,17 @@ class KaldiTransducer(_AsrWithTransducerDecoding[_STATE_TYPE]):
         return {}
 
     def _decode(
-        self, prev_tokens: list[int], prev_state: _STATE_TYPE, encoder_out: npt.NDArray[np.float32]
-    ) -> tuple[npt.NDArray[np.float32], int, _STATE_TYPE]:
-        context = (-1, self._blank_idx, *prev_tokens)[-self.CONTEXT_SIZE :]
+        self, tokens: list[list[int]], states: list[_STATE_TYPE], encoder_out: npt.NDArray[np.float32]
+    ) -> tuple[npt.NDArray[np.float32], list[int] | None, list[_STATE_TYPE]]:
+        contexts = [(-1, self._blank_idx, *ids[-self.CONTEXT_SIZE :])[-self.CONTEXT_SIZE :] for ids in tokens]
+        pending = [i for i, context in enumerate(contexts) if context not in states[i]]
+        if pending:
+            (outputs,) = self._decoder.run(["decoder_out"], {"y": [contexts[i] for i in pending]})
+            assert is_float32_array(outputs)
+            for row, i in enumerate(pending):
+                states[i][contexts[i]] = outputs[row : row + 1]
 
-        decoder_out = prev_state.get(context)
-        if decoder_out is None:
-            (_decoder_out,) = self._decoder.run(["decoder_out"], {"y": [context]})
-            assert is_float32_array(_decoder_out)
-            prev_state[context] = (decoder_out := _decoder_out)
-
-        (logit,) = self._joiner.run(["logit"], {"encoder_out": encoder_out[None, :], "decoder_out": decoder_out})
+        decoder_out = _concat_batch([states[i][context] for i, context in enumerate(contexts)])
+        (logit,) = self._joiner.run(["logit"], {"encoder_out": encoder_out, "decoder_out": decoder_out})
         assert is_float32_array(logit)
-        return np.squeeze(logit), -1, prev_state
+        return logit.reshape(len(states), -1), None, states

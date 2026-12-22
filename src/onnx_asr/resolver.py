@@ -179,6 +179,8 @@ class Resolver(Generic[T]):
         patterns = self.model_spec.file_patterns(quantization)
         files = ["config.json", "config.yaml"]
         for pattern in patterns.values():
+            if isinstance(pattern, str) and pattern.endswith("/*"):
+                continue  # members are fetched one by one
             if isinstance(pattern, OptionalFile):
                 if local_files_only:
                     continue
@@ -228,6 +230,9 @@ class Resolver(Generic[T]):
 
     @staticmethod
     def _find_file(path: Path, filename: str) -> Path:
+        if filename.endswith("/*"):
+            # members arrive through `fetch`, so a missing directory is normal
+            return path / filename.removesuffix("/*")
         if filename.endswith("/"):
             if (path / filename).is_dir():
                 return path / filename
@@ -268,6 +273,25 @@ class Resolver(Generic[T]):
             if self.offline:
                 raise
             return self._download_config(local_files_only=False)
+
+    def fetch(self, filename: str) -> Path:
+        """Locate one file of the model, downloading it when online.
+
+        Models with a directory of assets fetched on demand call this for one member,
+        for example `adapters/swh.npz`.
+        """
+        if self.local_dir and (path := self.local_dir / self.subfolder / filename).is_file():
+            return path
+        if not self.repo_id:
+            raise ModelFileNotFoundError(filename, self.local_dir or "")
+
+        member = (self.subfolder / filename).as_posix()
+        try:
+            return self._find_file(self._download([member], local_files_only=True) / self.subfolder, filename)
+        except FileNotFoundError:
+            if self.offline:
+                raise
+            return self._find_file(self._download([member], local_files_only=False) / self.subfolder, filename)
 
     def resolve_model(self, *, quantization: str | None = None) -> dict[str, Path]:
         """Locate the model files, downloading missing files when online.

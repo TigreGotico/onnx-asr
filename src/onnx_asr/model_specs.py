@@ -269,7 +269,7 @@ _ASR_MODELS: Mapping[str, ModelSpec[AsrTypes]] = {
     ),
     "sensevoice": ModelSpec(SenseVoice, _file_patterns({"model": "model"}, vocab="vocab.txt", config="config.json")),
     "wav2vec2-adapters": ModelSpec(
-        Wav2Vec2Adapters, _file_patterns({"model": "model"}, adapters="adapters/", vocabs="vocabs/")
+        Wav2Vec2Adapters, _file_patterns({"model": "model"}, adapters="adapters/*", vocabs="vocabs/*")
     ),
     "t-one-ctc": _T_ONE_CTC,
     "t-tech/t-one": _T_ONE_CTC,
